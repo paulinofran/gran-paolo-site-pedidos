@@ -32,8 +32,10 @@ header h1{margin:0;font-size:18px}
 .faixa.erro{background:var(--rdbg);color:var(--rd);border:1px solid #f3b6b0}
 .faixa.aviso{background:var(--ambg);color:var(--am);border:1px solid #f1d58a}
 .faixa button{margin-left:10px}
-main{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:14px 16px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;padding:14px 16px}
 @media (max-width:900px){main{grid-template-columns:1fr}}
+.resumo-rua{background:#EAF3FB;border:1.5px solid #9CC3E6;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px;font-weight:700;color:#1d4e7a}
+.resumo-rua div{margin:2px 0}
 .coluna h2{margin:0 0 8px;font-size:15px;color:var(--soft);font-weight:700}
 .vazio{padding:18px;border:1.5px dashed var(--line);border-radius:12px;color:var(--soft);font-size:14px;text-align:center}
 .cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
@@ -129,6 +131,7 @@ main{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:14px 16px
     <section class="coluna"><h2 id="tNovos">Novos</h2><div id="cNovos"></div></section>
     <section class="coluna"><h2 id="tCozinha">Na cozinha</h2><div id="cCozinha"></div></section>
     <section class="coluna"><h2 id="tProntos">Prontos</h2><div id="cProntos"></div></section>
+    <section class="coluna"><h2 id="tRua">Com o motoboy</h2><div id="cRua"></div></section>
   </main>
   <section id="feitos" class="oculto"><h2>Concluídos hoje</h2><div id="listaFeitos"></div></section>
 </div>
@@ -679,10 +682,47 @@ function editarPedido(p){
   document.body.appendChild(fundo); atualizar();
 }
 async function avancar(p){
+  // Entrega do site: "Saiu para entrega" so leva o pedido para a coluna "Com o motoboy". O pagamento e a baixa vem quando ele voltar.
+  if(p.modalidade === 'Entrega' && !p.conta_id && p.status === 'pronto' && !p.saiu_entrega_em){ return saiuComMotoboy(p); }
+  if(p.modalidade === 'Entrega' && !p.conta_id && p.status === 'pronto' && p.saiu_entrega_em){ return acertarEntrega(p); }
   const proximo = p.status === 'novo' ? 'cozinha' : p.status === 'cozinha' ? (ehDriveAgora(p) ? 'concluido' : 'pronto') : 'concluido';   // Drive com o cliente no carro: da cozinha direto para o Entreguei (sem apertar Pronto)
   if(ehRetiradaPdv(p) && proximo === 'concluido' && !pagoRetirada(p) && !confirm('O pedido de ' + (p.nome || 'cliente') + ' ainda NÃO foi pago (' + money(p.total) + '). Entregar mesmo assim?')) return;
-  if(!p.conta_id && fiscal.ativo && proximo === fiscal.etapa && !p.pagamento_final){ if(!(await pedirPagamento(p))) return; }
+  // Pedido do site/WhatsApp: na hora de FINALIZAR confirma como o cliente pagou (o Caixa e a nota usam isso). Pago online: nao pergunta.
+  if(!p.conta_id && proximo === 'concluido' && !pagoOnlineSite(p)){ if(!(await pedirPagamento(p))) return; }
   mudar(p, proximo);
+}
+function pagoOnlineSite(p){ return !!p.pix_conferido_em && /online/i.test(p.pagamento || ''); }   // Pix/cartao pago pelo site: forma travada, nao pergunta
+async function saiuComMotoboy(p){
+  try{ await rpc('painel_saiu_com_motoboy', {p_pedido: p.id}); await carregar(); }
+  catch(e){ avisoErro('Não consegui mandar o #' + p.numero + ' para "Com o motoboy". (A Parte CP precisa estar instalada no Supabase.)'); }
+}
+async function acertarEntrega(p){
+  if(pagoOnlineSite(p)){ if(!confirm('Finalizar a entrega do #' + p.numero + ' (' + (p.nome || 'cliente') + ')? O pagamento já foi feito online.')) return; }
+  else if(!(await pedirPagamento(p))) return;
+  mudar(p, 'concluido');
+}
+async function voltarDaRua(p){
+  try{ await rpc('painel_voltar_da_rua', {p_pedido: p.id}); await carregar(); }
+  catch(e){ avisoErro('Não consegui voltar o #' + p.numero + ' para Prontos.'); }
+}
+async function emitirNotaAgora(p){
+  if(!fiscal.ativo){ avisoErro('A nota fiscal está desligada.'); return; }
+  if(!confirm('Emitir a nota do #' + p.numero + ' agora? Ela sai impressa junto com o pedido.')) return;
+  if(!pagoOnlineSite(p)){ if(!(await pedirPagamento(p))) return; }      // a nota sai com a forma de pagamento escolhida aqui
+  const cpf = (prompt('CPF do cliente na nota (só números). Se não quiser CPF, deixe em branco:') || '').replace(/\D/g, '');
+  if(cpf && cpf.length !== 11){ avisoErro('CPF inválido: precisa ter 11 números.'); return; }
+  try{ await rpc('painel_emitir_nota_agora', {p_pedido: p.id, p_cpf: cpf || null}); avisoErro('Nota do #' + p.numero + ' pedida: ela sai impressa junto com o pedido em instantes.'); await carregar(); }
+  catch(e){ avisoErro('Não consegui pedir a nota do #' + p.numero + '. (A Parte CP precisa estar instalada no Supabase.)'); }
+}
+async function imprimirNota(p){
+  try{
+    const r = await rpc('painel_imprimir_nota', {p_pedido: p.id});
+    const msg = {ok: 'Nota do #' + p.numero + ' enviada para a impressora do caixa.', sem_nota: 'O #' + p.numero + ' não tem nota (a nota pode estar desligada).',
+      dispensada: 'O #' + p.numero + ' foi pago em dinheiro sem pedir nota. Para emitir, use Gestão → Notas → Emitir mesmo assim.',
+      em_andamento: 'A nota do #' + p.numero + ' ainda está sendo emitida. Tente de novo em alguns segundos.',
+      erro: 'A nota do #' + p.numero + ' deu erro. Veja em Gestão → Notas.', cancelada: 'A nota do #' + p.numero + ' foi cancelada.'}[r] || 'Não consegui imprimir a nota.';
+    avisoErro(msg);
+  }catch(e){ avisoErro('Não consegui imprimir a nota do #' + p.numero + '. (A Parte CP precisa estar instalada no Supabase.)'); }
 }
 async function conferirPix(p){
   if(!confirm('O Pix de ' + money(p.total) + (p.nome ? ' (' + p.nome + ')' : '') + ' caiu na conta? Ao confirmar, o pedido #' + p.numero + ' imprime.')) return;
@@ -744,8 +784,9 @@ function abrirPdvRetirada(p, receber){
   window.open('mesas.html?retirada=' + encodeURIComponent(c.comanda) + (c.mesa === 'Drive' ? '&mesa=Drive' : '') + (receber ? '&receber=1' : ''), 'pdv');
 }
 function rotuloFinal(p){
-  if(p.modalidade === 'Entrega') return 'Saiu para entrega';
+  if(p.modalidade === 'Entrega') return p.saiu_entrega_em ? '🛵 Motoboy voltou: acertar' : 'Saiu para entrega';
   if(p.modalidade === 'Vem comer') return 'Levei na mesa';
+  if(!p.conta_id && (p.modalidade === 'Retirada' || p.modalidade === 'Drive-thru') && !pagoOnlineSite(p)) return '💰 Receber agora';   // pedido do site: cliente vem buscar e paga aqui
   return 'Entreguei';
 }
 async function alternarLoja(){
@@ -841,7 +882,9 @@ function cartao(p){
   if(ret) c.appendChild(el('div', 'faixa-ret', dtel ? (ehDriveAgora(p) ? '🚗 DRIVE · cliente no carro' : '🚗 DRIVE · pediu por telefone, vem buscar') : '🥡 RETIRADA · o cliente vem buscar'));
   const topo = el('div', 'topo');
   topo.appendChild(el('div', 'nome', '#' + p.numero + ' ' + nomeCartao(p)));
-  topo.appendChild(el('span', 'tempo ' + t.cor, t.texto));
+  const naRua = p.modalidade === 'Entrega' && !p.conta_id && p.status === 'pronto' && !!p.saiu_entrega_em;
+  if(naRua){ const mr = minutosDesde(p.saiu_entrega_em); topo.appendChild(el('span', 'tempo ' + (mr < 25 ? 'verde' : mr < 45 ? 'amarelo' : 'vermelho'), '🛵 saiu há ' + Math.floor(mr) + ' min')); }
+  else topo.appendChild(el('span', 'tempo ' + t.cor, t.texto));
   c.appendChild(topo);
   const meta = el('div', 'meta');
   meta.appendChild(el('span', 'tipo ' + classeTipo(p.modalidade), p.modalidade || ''));
@@ -899,6 +942,7 @@ function cartao(p){
   else c.appendChild(el('div', 'imp espera', 'Imprimindo...'));
   if(ret && tel && !ehDriveAgora(p) && p.status === 'cozinha') c.appendChild(el('div', 'extra', '📲 Ao apertar “Pronto”, o cliente recebe o aviso no WhatsApp' + (dtel ? ' para vir ao drive.' : ' para retirar.')));
   if(ret && !pagoRetirada(p)){ const br = el('button', 'acao', '💰 Receber agora'); br.style.marginBottom = '8px'; br.onclick = () => abrirPdvRetirada(p, true); c.appendChild(br); }
+  if(naRua) c.appendChild(el('div', 'extra', pagoOnlineSite(p) ? '✅ Já pago online: é só finalizar quando o motoboy voltar.' : '💰 Quando o motoboy voltar, confirme como o cliente pagou. A nota sai depois disso.'));
   const b = el('button', 'acao ' + (p.status === 'pronto' || (p.status === 'cozinha' && ehDriveAgora(p)) ? 'final' : 'principal'),
     pixPend ? 'Pix caiu: imprimir' : p.status === 'novo' ? 'Recebi' : p.status === 'cozinha' ? (ehDriveAgora(p) ? 'Entreguei' : 'Pronto') : rotuloFinal(p));
   b.onclick = () => pixPend ? conferirPix(p) : avancar(p);
@@ -906,7 +950,7 @@ function cartao(p){
   const mini = el('div', 'mini');
   const voltar = el('button', '', 'Voltar etapa');
   if(p.status === 'novo' || soBebida) voltar.className = 'oculto';
-  voltar.onclick = () => mudar(p, p.status === 'cozinha' ? 'novo' : 'cozinha');
+  voltar.onclick = () => naRua ? voltarDaRua(p) : mudar(p, p.status === 'cozinha' ? 'novo' : 'cozinha');
   const re = el('button', (pixPend || soBebida) ? 'oculto' : '', 'Reimprimir'); re.onclick = () => reimprimir(p);
   const canc = el('button', '', 'Cancelar pedido');
   canc.onclick = async () => {
@@ -917,7 +961,11 @@ function cartao(p){
     if(motivo){ try{ await rpc('painel_motivo_cancelamento', {p_pedido: p.id, p_motivo: motivo}); }catch(e){} }     // sem a Parte H, so nao anota o motivo
   };
   const edit = el('button', '', ret ? 'Editar no PDV' : 'Editar pedido'); edit.onclick = () => ret ? abrirPdvRetirada(p, false) : editarPedido(p);
-  mini.appendChild(voltar); mini.appendChild(re); mini.appendChild(edit); mini.appendChild(canc);
+  const notaPedida = !p.conta_id && !!(p.cpf_nota || p.nota_solicitada);
+  const bnota = el('button', (!p.conta_id && !notaPedida && fiscal.ativo && (p.status === 'cozinha' || p.status === 'pronto') && !pixPend) ? '' : 'oculto', '🧾 Emitir nota');
+  bnota.onclick = () => emitirNotaAgora(p);
+  mini.appendChild(voltar); mini.appendChild(re); mini.appendChild(edit); mini.appendChild(bnota); mini.appendChild(canc);
+  if(notaPedida && p.status !== 'concluido') c.appendChild(el('div', 'extra', '🧾 Cliente pediu nota: ela sai impressa junto com o pedido.'));
   c.appendChild(mini);
   if(p.modalidade === 'Vem comer' && !p.conta_id && !pixPend){
     const bm = el('button', 'acao', '🍽 Mandar para a mesa'); bm.style.marginTop = '8px'; bm.onclick = () => mandarParaMesa(p); c.appendChild(bm);
@@ -925,17 +973,28 @@ function cartao(p){
   return c;
 }
 function desenhar(){
-  const cols = {novo: $('cNovos'), cozinha: $('cCozinha'), pronto: $('cProntos')};
-  const titulos = {novo: ['tNovos', 'Novos'], cozinha: ['tCozinha', 'Na cozinha'], pronto: ['tProntos', 'Prontos']};
+  const cols = {novo: $('cNovos'), cozinha: $('cCozinha'), pronto: $('cProntos'), rua: $('cRua')};
+  const titulos = {novo: ['tNovos', 'Novos'], cozinha: ['tCozinha', 'Na cozinha'], pronto: ['tProntos', 'Prontos'], rua: ['tRua', 'Com o motoboy']};
   Object.keys(cols).forEach(s => {
     // Drive com o cliente no carro: depois de aceito vai direto para a ultima coluna (so falta o Entreguei)
-    const colDe = p => (p.status === 'cozinha' && ehDriveAgora(p)) ? 'pronto' : p.status;
+    const colDe = p => (p.status === 'cozinha' && ehDriveAgora(p)) ? 'pronto' : (p.status === 'pronto' && p.modalidade === 'Entrega' && !p.conta_id && p.saiu_entrega_em) ? 'rua' : p.status;
     let lista = ativos.filter(p => colDe(p) === s && !somePdv(p)).sort(ordenar);
     // retirada SO DE BEBIDA lancada no PDV (nao vai a cozinha, ja nasce concluida): fica em Prontos ate ser paga
     if(s === 'pronto') lista = lista.concat(feitos.filter(p => p.status === 'concluido' && ehRetiradaPdv(p) && contasRet[p.conta_id].status === 'aberta'));
     cols[s].textContent = '';
     $(titulos[s][0]).textContent = titulos[s][1] + ' (' + lista.length + ')';
-    if(!lista.length) cols[s].appendChild(el('div', 'vazio', s === 'novo' ? 'Nenhum pedido novo' : 'Nada por aqui'));
+    if(s === 'rua' && lista.length){   // resumo do acerto: quanto o motoboy deve trazer (so o que ainda nao foi pago online)
+      const soma = {din: 0, cart: 0, pix: 0, outro: 0};
+      lista.forEach(p => { if(pagoOnlineSite(p)) return; const f = formaDeclarada(p), v = Number(p.total) || 0; if(f === 'Dinheiro') soma.din += v; else if(f === 'Débito' || f === 'Crédito') soma.cart += v; else if(f === 'Pix') soma.pix += v; else soma.outro += v; });
+      const rs = el('div', 'resumo-rua'); rs.appendChild(el('div', '', 'A acertar com o motoboy:'));
+      if(soma.din) rs.appendChild(el('div', '', '💵 Dinheiro: ' + money(soma.din)));
+      if(soma.cart) rs.appendChild(el('div', '', '💳 Cartão (maquininha): ' + money(soma.cart)));
+      if(soma.pix) rs.appendChild(el('div', '', '📲 Pix: ' + money(soma.pix)));
+      if(soma.outro) rs.appendChild(el('div', '', 'Outros: ' + money(soma.outro)));
+      if(!(soma.din || soma.cart || soma.pix || soma.outro)) rs.appendChild(el('div', '', '✅ Tudo já pago online'));
+      cols[s].appendChild(rs);
+    }
+    if(!lista.length) cols[s].appendChild(el('div', 'vazio', s === 'novo' ? 'Nenhum pedido novo' : s === 'rua' ? 'Nenhuma entrega na rua' : 'Nada por aqui'));
     lista.forEach(p => cols[s].appendChild(cartao(p)));
   });
   // status da loja
@@ -973,6 +1032,7 @@ function desenhar(){
     const l = el('div', 'linha');
     const hora = p.concluido_em ? new Date(p.concluido_em).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) : '';
     l.appendChild(el('span', '', '#' + p.numero + ' ' + (p.nome || '') + ' · ' + p.modalidade + ' · ' + money(p.total) + ' · ' + p.status + ' ' + hora));
+    if(p.status === 'concluido' && !p.conta_id){ const bn = el('button', '', '🧾 Imprimir nota'); bn.style.marginRight = '6px'; bn.onclick = () => imprimirNota(p); l.appendChild(bn); }
     const d = el('button', '', 'Desfazer'); d.onclick = () => mudar(p, 'pronto'); l.appendChild(d);
     lf.appendChild(l);
   });
