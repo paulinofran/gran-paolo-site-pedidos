@@ -2217,7 +2217,7 @@ async function repetirContas(lista, meses){
       const v = repAddMes(x.vencimento, i), k = chave(x.fornecedor, x.categoria, v);
       if(tem.has(k)){ puladas++; continue; }
       tem.add(k);
-      novas.push({loja_id:LOJA, fornecedor:x.fornecedor, categoria:x.categoria || 'outros', valor:Number(x.valor || 0), vencimento:v, observacao:(base ? base + ' · ' : '') + REP_MARCA});
+      novas.push({loja_id:LOJA, fornecedor:x.fornecedor, categoria:x.categoria || 'outros', valor:Number(x.valor || 0), vencimento:v, observacao:(base ? base + ' · ' : '') + REP_MARCA, ...(x.fora_do_caixa ? {fora_do_caixa:true} : {})});
     }
   });
   if(novas.length) await inserir('contas_pagar', novas);
@@ -2282,6 +2282,7 @@ function cartaoConta(x, forn){
   let det = money(x.valor);
   if(x.status === 'paga') det += ' · pago em ' + dataBR(x.data_pagamento) + (x.forma_pagamento ? ' (' + FORMAS_PAG[x.forma_pagamento] + ')' : '');
   else det += x.vencimento ? ' · vence ' + dataBR(x.vencimento) : ' · sem vencimento';
+  if(x.fora_do_caixa) det += ' · 🧾 fora do caixa (conta como despesa, não como saída)';
   card.appendChild(el('div', 'dica', det));
   if(x.observacao) card.appendChild(el('div', 'dica', 'Obs.: ' + x.observacao));
   const lin = el('div', 'linha');
@@ -2302,10 +2303,13 @@ function cartaoConta(x, forn){
   const catE = selCategoria(x.categoria); const l2 = el('div', 'linha'); l2.appendChild(campo('Fornecedor', fn)); l2.appendChild(campo('Valor (R$)', val)); l2.appendChild(campo('Vencimento', ven)); mais.appendChild(l2);
   const pagoEm = el('input'); pagoEm.type = 'date'; pagoEm.value = x.data_pagamento || '';
   if(x.status === 'paga') mais.appendChild(campo('Pago em (dia que saiu o dinheiro)', pagoEm)); mais.appendChild(campo('Categoria', catE)); mais.appendChild(campo('Observação', obs));
+  const fcx = document.createElement('input'); fcx.type = 'checkbox'; fcx.checked = !!x.fora_do_caixa; fcx.style.cssText = 'width:auto;flex:0 0 auto';
+  const lfc = el('label'); lfc.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:8px'; lfc.appendChild(fcx);
+  lfc.appendChild(el('span', '', 'Não saiu dinheiro do caixa (já descontado no repasse, ou pago antes). Conta como despesa no Motor, mas não como saída no Caixa.')); mais.appendChild(lfc);
   const l3 = el('div', 'linha'); l3.style.marginTop = '8px';
   const sv = el('button', 'btn verde', 'Salvar alterações');
   sv.onclick = ()=>tentar(async()=>{ const n = fn.value.trim(); if(!n) throw new Error('Falta o fornecedor.'); const v = num(val.value); if(v === null || v < 0) throw new Error('Valor inválido.');
-    await atualizar('contas_pagar', 'id=eq.' + x.id, {fornecedor:n, categoria:catE.value, valor:v, vencimento:ven.value || null, observacao:obs.value.trim() || null, ...(x.status === 'paga' && pagoEm.value ? {data_pagamento:pagoEm.value} : {})}); desenhar(); }, 'Conta atualizada');
+    await atualizar('contas_pagar', 'id=eq.' + x.id, {fornecedor:n, categoria:catE.value, valor:v, vencimento:ven.value || null, observacao:obs.value.trim() || null, ...(x.status === 'paga' && pagoEm.value ? {data_pagamento:pagoEm.value} : {}), ...(fcx.checked !== !!x.fora_do_caixa ? {fora_do_caixa:fcx.checked} : {})}); desenhar(); }, 'Conta atualizada');
   l3.appendChild(sv);
   if(x.linha_digitavel){ const cp = el('button', 'btn cinza', 'Copiar código'); cp.onclick = ()=>copiarCodigo(x); l3.appendChild(cp); }
   const ex = el('button', 'btn cinza', 'Excluir');
