@@ -1263,6 +1263,8 @@ async function telaMotor(c){
   corpo.innerHTML = '';
   let EQ = {custo:0, pedidos:0};
   try{ EQ = await rpc('rel_equipe', {p_loja:LOJA, p_ini:mesIni, p_fim:ateFim}) || EQ; }catch(e){ EQ = {custo:0, pedidos:0, naoInstalado:true}; }
+  let EMB = {custo:0, custo_sistema:0, custo_suitable:0, pizzas_pequenas:0, pizzas_grandes:0, pedidos_suitable:0};
+  try{ EMB = await rpc('motor_embalagem', {p_loja:LOJA, p_ini:mesIni, p_fim:ateFim}) || EMB; }catch(e){ EMB = {custo:0, custo_sistema:0, custo_suitable:0, pizzas_pequenas:0, pizzas_grandes:0, pedidos_suitable:0, naoInstalado:true}; }
   if(aba !== 'motor') return;
   const cfg = K.config || {}, enc = pnNum(cfg.encargos_pct) / 100, sem = pnNum(cfg.semanas_mes) || 4.33;
   const ativos = (K.custos || []).filter(x=>x.ativo);
@@ -1280,17 +1282,21 @@ async function telaMotor(c){
   const diasMes = mtDiasAbertos(mesIni, mesFim), diasPassados = mtPreset === 'ant' ? diasMes : mtDiasAbertos(mesIni, hoje);
   const baseDias = ext > 0 ? diasPassados : dv;
   const projFat = mtPreset === 'ant' || baseDias === 0 ? fat : fat / baseDias * diasMes;
-  const eqAte = pnNum(EQ.custo), eqMes = mtPreset === 'ant' || baseDias === 0 ? eqAte : eqAte / baseDias * diasMes, custosPrev = custosBase + eqMes;
+  const eqAte = pnNum(EQ.custo), eqMes = mtPreset === 'ant' || baseDias === 0 ? eqAte : eqAte / baseDias * diasMes;
+  const embAte = pnNum(EMB.custo), embMes = mtPreset === 'ant' || baseDias === 0 ? embAte : embAte / baseDias * diasMes, custosPrev = custosBase + eqMes + embMes;
   /* custo real: nos meses fechados usa o que foi pago (Contas + gastos do Caixa), sem compras de insumo (o custo da comida ja esta na margem) */
   const catsReal = FX ? (FX.contas_por_categoria || []).map(x=>({cat:mtNomeCat(x.categoria), v:pnNum(x.valor)})).concat(pnNum(FX.gastos_caixa) > 0 ? [{cat:'Gastos do caixa (gaveta)', v:pnNum(FX.gastos_caixa)}] : []) : [];
   const comprasReal = catsReal.filter(x=>/insumo/i.test(x.cat)).reduce((a, x)=>a + x.v, 0);
   /* retirada do dono nao e custo da pizzaria: e o proprio ganho do dono (ja esta dentro do lucro) */
   const retiradaReal = catsReal.filter(x=>/retirada/i.test(x.cat)).reduce((a, x)=>a + x.v, 0);
   const demaisReal = catsReal.filter(x=>!/insumo/i.test(x.cat) && !/retirada/i.test(x.cat)).reduce((a, x)=>a + x.v, 0);
+  /* compra de caixas (categoria "Embalagens"/"Caixas", sem "Descartaveis") nao e custo do mes: entra o calculo automatico por pizza */
+  const embComprasReal = catsReal.filter(x=>/embalag|caixa/i.test(x.cat) && !/descart/i.test(x.cat)).reduce((a, x)=>a + x.v, 0);
+  const demaisCusto = demaisReal - embComprasReal;
   /* so usa o custo real do mes fechado se as contas do mes estiverem razoavelmente lancadas (>= 30% do previsto); senao o lucro "real" sairia inflado */
   const contasCompletas = custosPrev > 0 && demaisReal >= custosPrev * 0.3;
   const usaReal = mtPreset === 'ant' && !!FX && contasCompletas;
-  const custos = usaReal ? demaisReal : custosPrev;
+  const custos = usaReal ? demaisCusto + embAte : custosPrev;
   const pe = custos / margem;
   const lucroProj = projFat * margem - custos;
 
@@ -1393,7 +1399,7 @@ async function telaMotor(c){
   const base = projFat > 0 ? projFat : 1;
   const cDest = pnCartao('Para onde vai cada R$ 100 vendidos', 'Com o faturamento projetado do mês.');
   const parte = (rot, v)=>({rot, valor:Math.max(v, 0), texto:'R$ ' + (Math.round(v / base * 1000) / 10).toLocaleString('pt-BR'), dica:rot + ': ' + money(v)});
-  pnBarras(cDest, usaReal ? [parte('Insumos (CMV)', projFat * (1 - margem)), parte('Despesas pagas (Contas e Caixa)', demaisReal), parte('Sobra (lucro)', Math.max(lucroProj, 0))] : [parte('Insumos (CMV)', projFat * (1 - margem)), parte('Folha de pagamento', folha), parte('Despesas fixas', fixas), parte('Alimentação da equipe', eqMes), parte('Sobra (lucro)', Math.max(lucroProj, 0))], 'Sem dados.');
+  pnBarras(cDest, usaReal ? [parte('Insumos (CMV)', projFat * (1 - margem)), parte('Despesas pagas (Contas e Caixa)', demaisCusto), parte('Embalagens (automática)', embAte), parte('Sobra (lucro)', Math.max(lucroProj, 0))] : [parte('Insumos (CMV)', projFat * (1 - margem)), parte('Folha de pagamento', folha), parte('Despesas fixas', fixas), parte('Alimentação da equipe', eqMes), parte('Embalagens (automática)', embMes), parte('Sobra (lucro)', Math.max(lucroProj, 0))], 'Sem dados.');
   if(lucroProj < 0) cDest.appendChild(el('div', 'pn-sub', 'Neste ritmo o mês fecha no prejuízo de ' + money(-lucroProj) + '.'));
   corpo.appendChild(cDest);
 
@@ -1427,7 +1433,16 @@ async function telaMotor(c){
   const be = el('button', 'btn peq verde', 'Salvar'); be.onclick = ()=>tentar(async()=>{ await rpc('motor_config_salvar', {p_loja:LOJA, p_encargos:mtNum(ie.value), p_meta:null}); desenhar(); }, 'Salvo.');
   fe.appendChild(ie); fe.appendChild(be); cC.appendChild(fe);
   cC.appendChild(el('div', 'pn-sub', 'Alimentação da equipe (automática): ' + money(eqMes) + ' no mês' + (mtPreset === 'ant' ? '' : ' (consumo até hoje: ' + money(eqAte) + ', projetado para o mês)') + ' · ' + pnInt(EQ.pedidos) + ' pedido(s) da equipe. Vem do custo dos insumos que saíram do estoque; não precisa digitar.' + (EQ.naoInstalado ? ' (Falta instalar o relatório do consumo da equipe no Supabase.)' : ''))).style.marginTop = '10px';
-  cC.appendChild(el('div', 'pn-sub', 'Total do mês: despesas fixas ' + money(fixas) + ' + folha ' + money(folha) + ' + alimentação da equipe ' + money(eqMes) + ' = ' + money(custosPrev))).style.marginTop = '6px';
+  cC.appendChild(el('div', 'pn-sub', 'Embalagens (automática): ' + money(embMes) + ' no mês' + (mtPreset === 'ant' ? '' : ' (até hoje: ' + money(embAte) + ', projetado para o mês)') + ' · pedidos do sistema (delivery, drive e retirada): ' + pnInt(EMB.pizzas_pequenas) + ' pizza(s) pequena(s) + ' + pnInt(EMB.pizzas_grandes) + ' grande(s) = ' + money(EMB.custo_sistema) + (pnNum(EMB.pedidos_suitable) > 0 ? ' · mais uma estimativa de ' + money(EMB.custo_suitable) + ' para ' + pnInt(EMB.pedidos_suitable) + ' pedido(s) do Suitable (que não traz os itens). O salão não conta.' : '. O salão não conta.') + (EMB.naoInstalado ? ' (Falta instalar a Parte CQ no Supabase.)' : ''))).style.marginTop = '10px';
+  const fm = el('div'); fm.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px';
+  fm.appendChild(el('span', '', 'Embalagem por pizza: pequena R$'));
+  const ip = document.createElement('input'); ip.type = 'text'; ip.inputMode = 'decimal'; ip.value = String(pnNum(cfg.emb_pequena != null ? cfg.emb_pequena : 2.5)).replace('.', ','); ip.style.cssText = 'width:80px;padding:7px';
+  fm.appendChild(ip); fm.appendChild(el('span', '', 'grande R$'));
+  const ig = document.createElement('input'); ig.type = 'text'; ig.inputMode = 'decimal'; ig.value = String(pnNum(cfg.emb_grande != null ? cfg.emb_grande : 3)).replace('.', ','); ig.style.cssText = 'width:80px;padding:7px';
+  fm.appendChild(ig);
+  const bem = el('button', 'btn peq verde', 'Salvar'); bem.onclick = ()=>tentar(async()=>{ await rpc('motor_config_salvar_emb', {p_loja:LOJA, p_pequena:mtNum(ip.value), p_grande:mtNum(ig.value)}); desenhar(); }, 'Salvo.');
+  fm.appendChild(bem); cC.appendChild(fm);
+  cC.appendChild(el('div', 'pn-sub', 'Total do mês: despesas fixas ' + money(fixas) + ' + folha ' + money(folha) + ' + alimentação da equipe ' + money(eqMes) + ' + embalagens ' + money(embMes) + ' = ' + money(custosPrev))).style.marginTop = '6px';
   corpo.appendChild(cC);
   corpo.appendChild(el('p', 'dica', 'O CMV real vem da baixa automática do estoque pela ficha técnica de cada venda (só itens com ficha). Pró-labore e dedetização estão com valor zero: preencha para entrarem na conta.'));
 }
@@ -2186,6 +2201,10 @@ function repAddMes(iso, n){   // mesmo dia do mes (ou o ultimo dia, se o mes for
   return ny + '-' + String(nm).padStart(2, '0') + '-' + String(Math.min(d, ult)).padStart(2, '0');
 }
 const REP_MARCA = '↻ repetida: confira o valor';
+/* lembra o que a Fran marcou/desmarcou (a tela se redesenha sozinha e perdia a selecao) */
+const REP_CHAVE = 'gp_rep_sel_v1';
+function repLer(){ try{ return JSON.parse(localStorage.getItem(REP_CHAVE) || '{}') || {}; }catch(e){ return {}; } }
+function repGravar(o){ try{ localStorage.setItem(REP_CHAVE, JSON.stringify(o)); }catch(e){} }
 async function repetirContas(lista, meses){
   const ja = await api(`/rest/v1/contas_pagar?select=fornecedor,categoria,vencimento&loja_id=eq.${LOJA}&limit=5000`);
   const chave = (f, c, v)=>String(f || '').trim().toLowerCase() + '|' + (c || 'outros') + '|' + String(v || '').slice(0, 7);
@@ -2212,6 +2231,8 @@ function repResumo(r){
 }
 function blocoRepetir(contas){
   const det = el('details'); det.appendChild(el('summary', '', '📅 Repetir contas para os próximos meses'));
+  try{ det.open = localStorage.getItem('gp_rep_aberto') === '1'; }catch(e){}
+  det.addEventListener('toggle', ()=>{ try{ localStorage.setItem('gp_rep_aberto', det.open ? '1' : '0'); }catch(e){} });
   const caixa = el('div', 'cartao'); caixa.style.marginTop = '8px'; det.appendChild(caixa);
   caixa.appendChild(el('div', 'dica', 'Escolha o mês de onde copiar e para quantos meses seguintes. As contas novas entram como pendentes, com o mesmo valor e o mesmo dia do vencimento; depois é só ajustar o valor de cada uma (elas ficam marcadas com "' + REP_MARCA + '"). Se a conta já existir naquele mês, ela não é duplicada.'));
   const lista = el('div'); lista.style.margin = '8px 0';
@@ -2227,7 +2248,8 @@ function blocoRepetir(contas){
     itens = contas.filter(x=>String(x.vencimento || '').slice(0, 7) === selMes.value).sort((a, b)=>String(a.fornecedor).localeCompare(String(b.fornecedor)));
     itens.forEach(x=>{
       const l = el('label'); l.style.cssText = 'display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)';
-      const ck = el('input'); ck.type = 'checkbox'; ck.checked = x.categoria !== 'insumos'; ck.style.cssText = 'width:auto;flex:0 0 auto'; x._ck = ck;
+      const sel = repLer(); const ck = el('input'); ck.type = 'checkbox'; ck.checked = (x.id != null && sel[x.id] !== undefined) ? !!sel[x.id] : x.categoria !== 'insumos'; ck.style.cssText = 'width:auto;flex:0 0 auto'; x._ck = ck;
+      ck.onchange = ()=>{ const o = repLer(); o[x.id] = ck.checked; repGravar(o); };
       l.appendChild(ck); l.appendChild(el('span', '', x.fornecedor + ' · ' + catNomeCurto(x.categoria) + ' · ' + money(x.valor) + ' · dia ' + dataBR(x.vencimento).slice(0, 2)));
       lista.appendChild(l);
     });
@@ -2236,8 +2258,8 @@ function blocoRepetir(contas){
   selMes.onchange = desenhaLista; desenhaLista();
   caixa.appendChild(lista);
   const lb = el('div', 'linha');
-  const bTodas = el('button', 'btn peq cinza', 'Marcar todas'); bTodas.onclick = ()=>itens.forEach(x=>{ x._ck.checked = true; });
-  const bNen = el('button', 'btn peq cinza', 'Desmarcar todas'); bNen.onclick = ()=>itens.forEach(x=>{ x._ck.checked = false; });
+  const bTodas = el('button', 'btn peq cinza', 'Marcar todas'); bTodas.onclick = ()=>itens.forEach(x=>{ x._ck.checked = true; x._ck.onchange && x._ck.onchange(); });
+  const bNen = el('button', 'btn peq cinza', 'Desmarcar todas'); bNen.onclick = ()=>itens.forEach(x=>{ x._ck.checked = false; x._ck.onchange && x._ck.onchange(); });
   lb.appendChild(bTodas); lb.appendChild(bNen); caixa.appendChild(lb);
   caixa.appendChild(el('div', 'dica', 'Dica: contas de insumos (compras) e valores que mudam muito ficam melhor sem repetir. Salários e contas fixas repetem bem.'));
   const go = el('button', 'btn verde', 'Repetir as contas marcadas'); go.style.marginTop = '8px';
