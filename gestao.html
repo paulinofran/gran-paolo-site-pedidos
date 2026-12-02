@@ -3335,7 +3335,7 @@ async function desenharRoboNumeros(box){
 }
 
 /* ---------- Chamar de volta (WhatsApp): modelo aprovado volta_cliente_sumido ---------- */
-const CAMPANHA_VOLTA = {id:'volta-combo-dupla', custoMsg:0.32, codigo:'DUPLA59'};   // mesma campanha toda semana: cada pessoa recebe uma vez; a cada semana você chama gente nova
+const CAMPANHA_VOLTA = {id:'volta-dez-1', custoMsg:0.32, codigo:'DUPLA59'};   // mesma campanha toda semana: cada pessoa recebe uma vez; a cada semana você chama gente nova
 function sextaFinalVolta(){   // prazo maior: a oferta vale até a sexta da SEMANA SEGUINTE (mantém terça a sexta)
   const d = new Date(); while(d.getDay() !== 5) d.setDate(d.getDate() + 1);
   d.setDate(d.getDate() + 7); return d;
