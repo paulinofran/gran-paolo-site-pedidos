@@ -394,6 +394,7 @@ body.com-barra #app{padding-bottom:150px;}
 .pix-aviso{background:var(--gold-soft);border-radius:12px;padding:10px 12px;font-size:13px;margin:10px 0;line-height:1.45;}
 .pix-chave{font-size:12.5px;color:var(--ink-soft);margin:6px 0 10px;}
 .dica-pix{display:block;margin-top:6px;font-size:12.5px;color:var(--ink-soft);}
+#campoBairro:disabled{opacity:1;color:inherit;background:#f3efe6;cursor:not-allowed;}
 </style>
 </head>
 <body>
@@ -525,6 +526,7 @@ body.com-barra #app{padding-bottom:150px;}
         <select id="campoBairro" onchange="atualizarTotalCheckout()">
           <option value="">Selecione seu bairro...</option>
         </select>
+        <small class="dica-endereco hidden" id="dicaBairro"></small>
       </div>
       <div class="field">
         <label>Endereço (rua e número)</label>
@@ -2540,6 +2542,15 @@ async function enviarPedidoWhatsapp(){
   const bairroIdx = modalidadeAtual==='Entrega' ? bairroSel.value : '';
   const bairro = bairroIdx!=='' ? BAIRROS_TAXA[bairroIdx] : null;
   const taxa = bairro ? bairro.taxa : 0;
+  let obsBairro = '';
+  try{
+    if(modalidadeAtual==='Entrega' && bairro){
+      const bg = window.BAIRRO_GOOGLE || {};
+      if(bg.travado && bg.ix >= 0 && String(bg.ix) !== String(bairroIdx)){ bairroSel.disabled = false; bairroSel.value = String(bg.ix); }   // seguranca: segue o bairro do Google
+      if(bg.texto && bg.ix >= 0 && String(bg.ix) !== String(bairroSel.value)) obsBairro = '[CONFERIR BAIRRO: Google diz ' + bg.texto + ']';
+      else if(!bg.travado) obsBairro = bg.texto ? ('[CONFERIR BAIRRO: Google diz ' + bg.texto + ', fora da lista]') : '[CONFERIR BAIRRO: escolhido a mao]';
+    }
+  }catch(e){}
 
   if(!nome){ funil('faltou_nome'); alert('Por favor, preencha seu nome.'); return; }
   if(!telefone){ funil('faltou_telefone'); alert('Por favor, preencha seu WhatsApp.'); return; }
@@ -2571,7 +2582,7 @@ async function enviarPedidoWhatsapp(){
     nome, telefone, endereco: modalidadeAtual==='Entrega' ? endereco : '',
     modalidade: modalidadeAtual, bairro: bairro ? bairro.nome : null, taxa,
     itens: linhasDoPedido(),
-    total: desc.total, pagamento, obs: [obs, obsDrive].filter(Boolean).join(' ') || '',
+    total: desc.total, pagamento, obs: [obs, obsDrive, obsBairro].filter(Boolean).join(' ') || '',
   });
   enviandoPedido = false;
   if(btnEnv){ btnEnv.disabled = false; btnEnv.textContent = textoBtn || 'Enviar pedido pelo WhatsApp'; }
@@ -3071,13 +3082,40 @@ function gpAutocompleteEndereco(cfg){
 // liga as sugestões no campo Endereço do checkout; ao escolher, já seleciona o bairro (e a taxa)
 (function(){
   const campo = document.getElementById('campoEndereco'); if(!campo) return;
+  // TRAVA DO BAIRRO (04/12/2026): o bairro e a taxa vem do endereco que o Google achou e o cliente nao consegue trocar.
+  // Se o Google nao reconhece o bairro (ou o endereco e digitado a mao), a caixa fica livre, mas o pedido sai marcado "CONFERIR BAIRRO".
+  window.BAIRRO_GOOGLE = {texto:'', ix:-1, travado:false};
+  function bairroDestravar(){
+    const sel = document.getElementById('campoBairro'), dica = document.getElementById('dicaBairro');
+    BAIRRO_GOOGLE = {texto:'', ix:-1, travado:false};
+    if(sel){ sel.disabled = false; sel.value = ''; }
+    if(dica) dica.classList.add('hidden');
+    if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout();
+  }
+  window.bairroDestravar = bairroDestravar;
+  campo.addEventListener('input', function(){
+    if(!BAIRRO_GOOGLE.texto) return;
+    const rua = campo.value.split(',')[0].trim();
+    if(gpSemAcento(rua) !== BAIRRO_GOOGLE.rua) bairroDestravar();     // mudou a rua depois de escolher: o bairro precisa ser definido de novo
+  });
   gpAutocompleteEndereco({input:campo, semNumero:'___', onEscolhido:function(a){
     try{
-      const sel = document.getElementById('campoBairro'); if(!sel || !a.bairro) return;
-      const alvo = gpSemAcento(a.bairro);
-      let ix = BAIRROS_TAXA.findIndex(b=>gpSemAcento(b.nome) === alvo);
-      if(ix < 0) ix = BAIRROS_TAXA.findIndex(b=>{ const n = gpSemAcento(b.nome); return n.length > 3 && (alvo.includes(n) || n.includes(alvo)); });
-      if(ix >= 0){ sel.value = String(ix); if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout(); }
+      const sel = document.getElementById('campoBairro'), dica = document.getElementById('dicaBairro'); if(!sel) return;
+      const alvo = gpSemAcento(a.bairro || '');
+      let ix = -1;
+      if(alvo){
+        ix = BAIRROS_TAXA.findIndex(b=>gpSemAcento(b.nome) === alvo);
+        if(ix < 0) ix = BAIRROS_TAXA.findIndex(b=>{ const n = gpSemAcento(b.nome); return n.length > 3 && (alvo.includes(n) || n.includes(alvo)); });
+      }
+      BAIRRO_GOOGLE = {texto: a.bairro || '', ix: ix, travado: ix >= 0, rua: gpSemAcento(campo.value.split(',')[0].trim())};
+      if(ix >= 0){
+        sel.value = String(ix); sel.disabled = true;
+        if(dica){ dica.textContent = 'Bairro e taxa definidos pelo endereço que você escolheu.'; dica.classList.remove('hidden'); }
+      } else {
+        sel.disabled = false; sel.value = '';
+        if(dica){ dica.textContent = a.bairro ? ('O Google achou o bairro "' + a.bairro + '", que não está na nossa lista. Escolha acima o mais próximo; a taxa será conferida pela equipe.') : 'Escolha o seu bairro na lista acima.'; dica.classList.remove('hidden'); }
+      }
+      if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout();
     }catch(e){}
   }});
 })();
