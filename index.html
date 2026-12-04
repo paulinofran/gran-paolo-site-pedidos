@@ -522,16 +522,16 @@ body.com-barra #app{padding-bottom:150px;}
 
     <div id="campoEnderecoWrap" class="hidden">
       <div class="field">
-        <label>Bairro</label>
-        <select id="campoBairro" onchange="atualizarTotalCheckout()">
-          <option value="">Selecione seu bairro...</option>
-        </select>
-        <small class="dica-endereco hidden" id="dicaBairro"></small>
-      </div>
-      <div class="field">
         <label>Endereço (rua e número)</label>
         <input type="text" id="campoEndereco" placeholder="Comece a digitar a rua e escolha na lista">
         <small class="dica-endereco hidden" id="dicaEndereco"></small>
+      </div>
+      <div class="field">
+        <label>Bairro</label>
+        <select id="campoBairro" onchange="atualizarTotalCheckout()" disabled>
+          <option value="">Escolha primeiro o endereço acima</option>
+        </select>
+        <small class="dica-endereco" id="dicaBairro">O bairro e a taxa aparecem sozinhos depois que você escolhe seu endereço na lista.</small>
       </div>
       <div class="field">
         <label>Complemento (apto, bloco, casa, ponto de referência)</label>
@@ -1578,7 +1578,7 @@ function aplicarCardapioDoBanco(j){
   if(novosBairros.length && JSON.stringify(novosBairros) !== JSON.stringify(BAIRROS_TAXA)){
     BAIRROS_TAXA.splice(0, BAIRROS_TAXA.length, ...novosBairros);
     const sel = document.getElementById('campoBairro');
-    if(sel) sel.innerHTML = '<option value="">Selecione seu bairro...</option>';
+    if(sel) sel.innerHTML = '<option value="">Escolha primeiro o endereço acima</option>';
   }
 
   const catAtiva = (document.querySelector('.tab.active') || {dataset:{}}).dataset.cat;
@@ -2472,9 +2472,10 @@ function irParaCheckout(){
   if(modalidadeAtual==='Entrega'){
     const sel = document.getElementById('campoBairro');
     if(sel.options.length<=1){
-      sel.innerHTML = '<option value="">Selecione seu bairro...</option>' +
+      sel.innerHTML = '<option value="">Escolha primeiro o endereço acima</option>' +
         BAIRROS_TAXA.map((b,i)=>`<option value="${i}">${b.nome} — ${fmtMoeda(b.taxa)}</option>`).join('');
     }
+    if(!(window.BAIRRO_GOOGLE && BAIRRO_GOOGLE.rua)) sel.disabled = true;
   }
   atualizarStatusLoja();
   buscarSaldo();
@@ -2555,6 +2556,7 @@ async function enviarPedidoWhatsapp(){
   if(!nome){ funil('faltou_nome'); alert('Por favor, preencha seu nome.'); return; }
   if(!telefone){ funil('faltou_telefone'); alert('Por favor, preencha seu WhatsApp.'); return; }
   if(modalidadeAtual==='Entrega' && !endereco){ funil('faltou_endereco'); alert('Por favor, preencha o endereço de entrega.'); return; }
+  if(modalidadeAtual==='Entrega' && !(window.BAIRRO_GOOGLE && BAIRRO_GOOGLE.rua)){ funil('faltou_endereco'); alert('Para calcular a taxa certinha, digite o começo da rua e TOQUE no seu endereço na lista que aparece. Não achou o seu endereço? Faça o pedido pelo nosso WhatsApp.'); return; }
   if(modalidadeAtual==='Entrega' && !bairro){ funil('faltou_bairro'); alert('Por favor, selecione seu bairro.'); return; }
   if(modalidadeAtual==='Entrega' && endereco.includes('___')){ alert('Complete o número do seu endereço, onde aparece ___'); return; }
   const campoCpf = document.getElementById('campoCpf'), cpfDigitos = (campoCpf && !document.getElementById('blocoCpf').classList.contains('hidden')) ? campoCpf.value.replace(/\D/g, '') : '';
@@ -3088,8 +3090,8 @@ function gpAutocompleteEndereco(cfg){
   function bairroDestravar(){
     const sel = document.getElementById('campoBairro'), dica = document.getElementById('dicaBairro');
     BAIRRO_GOOGLE = {texto:'', ix:-1, travado:false};
-    if(sel){ sel.disabled = false; sel.value = ''; }
-    if(dica) dica.classList.add('hidden');
+    if(sel){ sel.disabled = true; sel.value = ''; }
+    if(dica){ dica.textContent = 'O bairro e a taxa aparecem sozinhos depois que você escolhe seu endereço na lista.'; dica.classList.remove('hidden'); }
     if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout();
   }
   window.bairroDestravar = bairroDestravar;
@@ -3113,6 +3115,7 @@ function gpAutocompleteEndereco(cfg){
         if(dica){ dica.textContent = 'Bairro e taxa definidos pelo endereço que você escolheu.'; dica.classList.remove('hidden'); }
       } else {
         sel.disabled = false; sel.value = '';
+        if(sel.options[0]) sel.options[0].textContent = 'Selecione seu bairro...';
         if(dica){ dica.textContent = a.bairro ? ('O Google achou o bairro "' + a.bairro + '", que não está na nossa lista. Escolha acima o mais próximo; a taxa será conferida pela equipe.') : 'Escolha o seu bairro na lista acima.'; dica.classList.remove('hidden'); }
       }
       if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout();
