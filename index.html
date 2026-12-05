@@ -1092,6 +1092,20 @@ async function buscarSaldo(){
    Regra: pedido no Drive-thru + pagamento Pix online pelo site + cliente veio do link ?oferta=drive5
    + oferta ligada no banco (tabela ofertas_pix_drive). Vale so nas pizzas (sem bebidas); entra antes de cashback/pontos. */
 let OFERTA_DRIVE = {ativo:false, pct:0};
+// Teto de uso do saldo (cashback + pontos) por pedido. Valores padrao valem ate o banco responder; o banco manda a regra real.
+let TETO_SALDO = {pct:30, reais:45};
+function carregarTetoSaldo(){
+  rpcAnon('teto_saldo', {p_loja: LOJA_ID}).then(j=>{
+    if(j && typeof j === 'object') TETO_SALDO = {pct:Number(j.pct)||0, reais:Number(j.reais)||0};
+    try{ atualizarTotalCheckout(); }catch(e){}
+  }).catch(()=>{ /* sem resposta: fica o padrao 30% / R$ 45 */ });
+}
+function tetoSaldoPedido(itens){
+  let cap = Math.max(itens, 0);
+  if(TETO_SALDO.pct > 0) cap = Math.min(cap, itens * TETO_SALDO.pct / 100);
+  if(TETO_SALDO.reais > 0) cap = Math.min(cap, TETO_SALDO.reais);
+  return arred2(Math.max(cap, 0));
+}
 function ofertaDriveDoLink(params){
   try{
     const v = String(params.get('oferta')||'').toLowerCase();
@@ -1137,13 +1151,22 @@ function descontoPixDrive(){
 function calcularDescontos(){
   const bruto = arred2(totalCarrinho() + taxaEntregaSelecionada());
   const dPix = Math.min(descontoPixDrive(), bruto);
-  const out = {cashback:0, pontos:0, descontoPontos:0, descontoPix:dPix, bruto, total:arred2(bruto - dPix)};
+  const out = {cashback:0, pontos:0, descontoPontos:0, descontoPix:dPix, bruto, total:arred2(bruto - dPix), teto:0, limitado:false};
   const s = saldoCliente; if(!s) return out;
   let resta = out.total;
-  if(usarCashback && Number(s.cashback) > 0){ out.cashback = arred2(Math.min(Number(s.cashback), resta)); resta = arred2(resta - out.cashback); }
+  // teto: no maximo 30% dos itens (sem frete, sem desconto Pix) e R$ 45 por pedido, cashback + pontos juntos
+  out.teto = tetoSaldoPedido(Math.max(arred2(totalCarrinho() - dPix), 0));
+  let capRest = out.teto;
+  if(usarCashback && Number(s.cashback) > 0){
+    const bruto1 = Math.min(Number(s.cashback), resta);
+    out.cashback = arred2(Math.min(bruto1, capRest)); if(out.cashback < arred2(bruto1)) out.limitado = true;
+    resta = arred2(resta - out.cashback); capRest = arred2(capRest - out.cashback);
+  }
   const ptsRes = Number(s.pontos_por_resgate) || 0, valRes = Number(s.valor_do_resgate) || 0;
   if(usarPontos && ptsRes > 0 && valRes > 0){
-    const blocos = Math.min(Math.floor(Number(s.pontos) / ptsRes), Math.floor(resta / valRes + 1e-9));
+    const blocosSemTeto = Math.min(Math.floor(Number(s.pontos) / ptsRes), Math.floor(resta / valRes + 1e-9));
+    const blocos = Math.min(blocosSemTeto, Math.floor(capRest / valRes + 1e-9));
+    if(blocos < blocosSemTeto) out.limitado = true;
     if(blocos > 0){ out.pontos = blocos * ptsRes; out.descontoPontos = arred2(blocos * valRes); resta = arred2(resta - out.descontoPontos); }
   }
   out.total = arred2(resta);
@@ -1194,8 +1217,10 @@ function desenharSaldo(){
       const blocos = Math.floor(pts / ptsRes);
       op.appendChild(cb); op.appendChild(el('span', 'Usar meus pontos: você tem ' + pts + ' (' + blocos + ' desconto' + (blocos>1?'s':'') + ' de ' + fmtMoeda(valRes) + ')'));
       box.appendChild(op);
-      if(usarPontos && d.pontos === 0) box.appendChild(el('div', 'Para usar ' + ptsRes + ' pontos, o pedido precisa ter pelo menos ' + fmtMoeda(valRes) + ' depois do cashback.', 'nota'));
+      if(usarPontos && d.pontos === 0 && !d.limitado) box.appendChild(el('div', 'Para usar ' + ptsRes + ' pontos, o pedido precisa ter pelo menos ' + fmtMoeda(valRes) + ' depois do cashback.', 'nota'));
     }
+    if(d.limitado && d.teto > 0) box.appendChild(el('div', 'ℹ️ Em cada pedido dá pra usar até ' + fmtMoeda(d.teto) + ' do seu saldo. O resto fica guardado pro próximo pedido!', 'nota'));
+    else if((usarCashback || usarPontos) && d.teto > 0 && !d.limitado && (TETO_SALDO.pct > 0 || TETO_SALDO.reais > 0)) box.appendChild(el('div', 'Limite por pedido: até ' + (TETO_SALDO.pct > 0 ? TETO_SALDO.pct + '% dos itens' : '') + (TETO_SALDO.pct > 0 && TETO_SALDO.reais > 0 ? ', máximo ' : '') + (TETO_SALDO.reais > 0 ? fmtMoeda(TETO_SALDO.reais) : '') + '.', 'nota'));
   }
   if(s && ptsRes && pts > 0 && pts < ptsRes){
     box.classList.remove('hidden'); algo = true;
@@ -1675,7 +1700,7 @@ function init(){
   atualizarStatusLoja();
   carregarCardapioDoBanco();
   iniciarCodigos(params);
-  ofertaDriveDoLink(params); atualizarFaixaDrive(); carregarOfertaDrive();
+  ofertaDriveDoLink(params); atualizarFaixaDrive(); carregarOfertaDrive(); carregarTetoSaldo();
   carregarFiscalAtivo();
   carregarPix();
   const campoTel = document.getElementById('campoTelefone');
