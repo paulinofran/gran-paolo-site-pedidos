@@ -3966,7 +3966,8 @@ async function carregarBot(){
     const hoje = await api(`/rest/v1/bot_fila?select=status&${f}&criado_em=gte.${encodeURIComponent(ini)}`);
     const entradas = await api(`/rest/v1/bot_mensagens?select=id&${f}&sentido=eq.entrada&criado_em=gte.${encodeURIComponent(ini)}`);
     const contatos = await buscarTodos(`/rest/v1/bot_contatos_v?${f}&order=ultimo_contato_em.desc,telefone.asc`);   // o telefone desempata: sem isso, contatos com o mesmo horario podem sumir entre as paginas
-    botDados = {instalado:true, cfg:cfg[0] || null, textos, conv, msgs, recentes, hoje, entradas:entradas.length, contatos};
+    botDados = {instalado:true, cfg:cfg[0] || null, textos, conv, msgs, recentes, hoje, entradas:entradas.length, contatos, pedPaolito:[]};
+    botDados.pedPaolito = await buscarPedPaolito();
   }catch(e){
     botDados = {instalado:false, erro:String(e.message || e)};
   }
@@ -4068,9 +4069,10 @@ function atualizarCartao(cv){
   if(mudou && ultima && ultima.sentido === 'entrada' && document.hidden){ document.title = '💬 Nova mensagem · Gestão'; }
 }
 function botaoWhats(tel, nome){      // emergencia: abre a conversa no WhatsApp normal da loja (sem a regra das 24h do robo)
-  const n = (typeof telMeta === 'function') ? telMeta(tel) : String(tel || '').replace(/\D/g, '');
-  const a = el('a', 'btn cinza peq', 'Abrir no WhatsApp da loja');
-  if(n){ a.href = 'https://wa.me/' + n; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Abre a conversa com ' + (nome || tel) + ' no WhatsApp da loja'; }
+  let n = (typeof telMeta === 'function') ? telMeta(tel) : String(tel || '').replace(/\D/g, '');
+  if(n.length === 12 && /^[6-9]/.test(n.slice(4))) n = n.slice(0, 4) + '9' + n.slice(4);   // celular sem o 9 (84 8826-1266 -> 84 98826-1266)
+  const a = el('a', 'btn cinza peq', '↗ WhatsApp da loja');
+  if(n){ a.href = 'https://web.whatsapp.com/send?phone=' + n; a.onclick = (ev)=>ev.stopPropagation(); a.target = '_blank'; a.rel = 'noopener'; a.title = 'Abre a conversa com ' + (nome || tel) + ' no WhatsApp da loja'; }
   else { a.style.opacity = '.5'; a.title = 'Telefone inválido'; }
   a.style.textDecoration = 'none'; a.style.display = 'inline-block';
   return a;
@@ -4106,19 +4108,20 @@ function criarCartao(cv){
   lin.appendChild(env);
   const ok = el('button', 'btn cinza peq', 'Marcar como atendido');
   ok.onclick = ()=>tentar(async()=>{ await rpc('bot_marcar_atendido', {p_loja:LOJA, p_telefone:cv.telefone}); delete rascunhos[cv.telefone]; await atualizarAtend(true); }, 'Marcado como atendido');
-  lin.appendChild(ok); lin.appendChild(botaoWhats(cv.telefone, cv.nome)); card.appendChild(lin);
+  lin.appendChild(ok); lin.appendChild(botaoCopiar(cv.telefone)); lin.appendChild(botaoWhats(cv.telefone, cv.nome)); card.appendChild(lin);
   cartoesAtend[cv.telefone] = {card, chip, info, pedido, chat};
   return card;
 }
 function desenharAtend(box){
   box.innerHTML = '';
   Object.keys(cartoesAtend).forEach(k=>delete cartoesAtend[k]);
+  const kp = el('div'); kp.id = 'rbKpis'; box.appendChild(kp);
   const h = el('h2', '', ''); h.id = 'tituloAtend'; box.appendChild(h);
   box.appendChild(el('p', 'dica', 'A tela se atualiza sozinha a cada poucos segundos. Escreva a resposta e toque em "Enviar": ela chega no WhatsApp do cliente pelo número do robô. Quando terminar, toque em "Marcar como atendido" para o robô voltar a responder. O WhatsApp só deixa responder até 24 horas depois da última mensagem do cliente.'));
   const vazio = el('div', 'vazio', 'Ninguém esperando. Quando um cliente pedir atendente ou usar a ajuda do site, aparece aqui e no painel de pedidos.'); vazio.id = 'vazioAtend'; box.appendChild(vazio);
   const lista = el('div'); lista.id = 'listaAtend'; box.appendChild(lista);
   const rec = el('div'); rec.id = 'recentesAtend'; box.appendChild(rec);
-  sincronizarAtend(); desenharRecentes();
+  sincronizarAtend(); desenharRecentes(); desenharKpis();
 }
 function sincronizarAtend(){
   const lista = $('listaAtend'); if(!lista) return;
@@ -4129,53 +4132,171 @@ function sincronizarAtend(){
   Object.keys(cartoesAtend).forEach(tel=>{ if(!tels.has(tel)){ cartoesAtend[tel].card.remove(); delete cartoesAtend[tel]; } });
   conv.slice().reverse().forEach(cv=>{ if(!cartoesAtend[cv.telefone]) lista.insertBefore(criarCartao(cv), lista.firstChild); });
   conv.forEach(cv=>atualizarCartao(cv));
+  desenharKpis();
 }
+/* ---------- Robô em cards: números do dia, um card por cliente, copiar número (10/12/2026) ---------- */
+function rbCss(){
+  if(document.getElementById('cssRobo')) return;
+  const s = document.createElement('style'); s.id = 'cssRobo';
+  s.textContent = `
+  .rbKpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 4px}
+  .rbK{background:#fff;border:1px solid var(--line);border-left:5px solid var(--verde);border-radius:14px;padding:10px 12px}
+  .rbK b{display:block;font-size:24px;line-height:1.1;color:var(--ink)}
+  .rbK small{display:block;font-size:12px;color:var(--soft);font-weight:700;margin-top:3px;line-height:1.25}
+  .rbK.az{border-left-color:var(--azul)}.rbK.am{border-left-color:#d99a00}.rbK.rd{border-left-color:var(--rd)}.rbK.ok{border-left-color:var(--ok)}
+  .rbFiltros{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}
+  .rbFiltros button{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-weight:700;font-size:13px;color:var(--ink);cursor:pointer}
+  .rbFiltros button.on{background:var(--verde);color:#fff;border-color:var(--verde)}
+  .rbGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .rbCard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .rbCard.aberto{grid-column:1/-1}
+  .rbTop{display:flex;gap:10px;align-items:center;cursor:pointer}
+  .rbAv{width:38px;height:38px;border-radius:50%;background:var(--azulbg);color:var(--azul);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;flex:none}
+  .rbNm{font-weight:800;font-size:15px;line-height:1.2;word-break:break-word}
+  .rbSub{font-size:12px;color:var(--soft)}
+  .rbMsg{font-size:13px;color:var(--ink);background:#F7F1E8;border-radius:10px;padding:7px 9px;word-break:break-word}
+  .rbAcoes{display:flex;gap:6px;flex-wrap:wrap}
+  .rbPainel{display:none}.rbCard.aberto .rbPainel{display:block}
+  @media(max-width:560px){.rbKpis{grid-template-columns:repeat(2,1fr)}.rbGrid{grid-template-columns:1fr}}`;
+  document.head.appendChild(s);
+}
+const rbDigitos = (t)=>String(t || '').replace(/\D/g, '');
+const rbK8 = (t)=>rbDigitos(t).slice(-8);
+function copiaAntiga(txt, fim){
+  const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0;left:-999px'; document.body.appendChild(t); t.select();
+  let ok = false; try{ ok = document.execCommand('copy'); }catch(e){}
+  t.remove();
+  if(ok) fim(); else aviso('Não consegui copiar sozinho. O número é ' + txt + '.', 'erro');
+}
+function copiarTexto(txt, msg){
+  const fim = ()=>aviso(msg || 'Copiado', 'ok');
+  try{ if(navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(txt).then(fim, ()=>copiaAntiga(txt, fim)); return; } }catch(e){}
+  copiaAntiga(txt, fim);
+}
+function botaoCopiar(tel){
+  const b = el('button', 'btn cinza peq', '📋 Copiar número'); b.type = 'button'; b.title = 'Copia ' + rbDigitos(tel);
+  b.onclick = (ev)=>{ ev.stopPropagation(); copiarTexto(rbDigitos(tel), 'Número copiado: ' + rbDigitos(tel)); };
+  return b;
+}
+const rbIniHoje = ()=>new Date(agoraLocal().data + 'T00:00:00-03:00');
+function rbPorTel(desde){
+  const por = {};
+  (botDados.recentes || []).forEach(m=>{ if(new Date(m.criado_em) < desde) return; (por[m.telefone] = por[m.telefone] || []).push(m); });
+  Object.keys(por).forEach(t=>por[t].sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em)));
+  return por;
+}
+function rbClassifica(tel, ms, desde){
+  if((botDados.conv || []).some(c=>c.telefone === tel)) return {k:'esperando', rot:'⏳ Aguardando a equipe', cls:'nao'};
+  const ped = (botDados.pedPaolito || []).filter(p=>rbK8(p.telefone) === rbK8(tel) && new Date(p.criado_em) >= desde);
+  if(ped.length) return {k:'pedido', rot:'📦 Pedido pelo Paolito · ' + money(ped.reduce((t, p)=>t + Number(p.total || 0), 0)), cls:'ok'};
+  if(ms.some(ehMsgPedido)) return {k:'pedido', rot:'🛒 Pedido do site', cls:'az'};
+  if(ms.some(m=>m.sentido !== 'entrada' && m.acao === 'humano_painel')) return {k:'equipe', rot:'🧑‍🍳 Equipe atendeu', cls:'am'};
+  return {k:'robo', rot:'🤖 Robô resolveu', cls:'ok'};
+}
+async function buscarPedPaolito(){
+  try{
+    return await api(`/rest/v1/pedidos?select=telefone,total,criado_em&loja_id=eq.${LOJA}&obs=ilike.${encodeURIComponent('*[Paolito]*')}&status=neq.cancelado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}`);
+  }catch(e){ return botDados.pedPaolito || []; }
+}
+function desenharKpis(){
+  const box = $('rbKpis'); if(!box) return;
+  rbCss(); box.textContent = '';
+  const ini = rbIniHoje(), por = rbPorTel(ini), tels = Object.keys(por);
+  const ks = tels.map(t=>rbClassifica(t, por[t], ini).k), n = (k)=>ks.filter(x=>x === k).length;
+  const pedHoje = (botDados.pedPaolito || []).filter(p=>new Date(p.criado_em) >= ini);
+  const valor = pedHoje.reduce((t, p)=>t + Number(p.total || 0), 0);
+  const ef = botDados.hoje || [], cont = (s)=>ef.filter(x=>x.status === s).length;
+  const esp = (botDados.conv || []).length;
+  const extra = [cont('sem_janela') ? cont('sem_janela') + ' sem janela de 24h' : '', cont('erro') ? cont('erro') + ' com erro' : ''].filter(Boolean).join(' · ');
+  const itens = [
+    [tels.length, 'clientes falaram hoje', ''],
+    [n('robo'), 'o robô resolveu sozinho', 'ok'],
+    [n('equipe'), 'a equipe atendeu', 'am'],
+    [pedHoje.length, 'pedidos pelo Paolito' + (pedHoje.length ? ' · ' + money(valor) : ''), 'az'],
+    [esp, 'aguardando atendimento', esp ? 'rd' : ''],
+    [cont('enviado'), 'avisos enviados' + (extra ? ' · ' + extra : ''), ''],
+  ];
+  const g = el('div', 'rbKpis');
+  itens.forEach(([v, r, c])=>{ const d = el('div', 'rbK ' + c); d.appendChild(el('b', '', String(v))); d.appendChild(el('small', '', r)); g.appendChild(d); });
+  box.appendChild(g);
+}
+let rbJanela = 'hoje', rbFiltro = 'todos';
 function desenharRecentes(){
   const box = $('recentesAtend'); if(!box) return;
-  const abertos = new Set([...box.querySelectorAll('details[data-tel][open]')].map(d=>d.dataset.tel));
+  rbCss();
+  const abertos = new Set([...box.querySelectorAll('.rbCard.aberto')].map(d=>d.dataset.tel));
   box.textContent = '';
+  const desde = rbJanela === 'hoje' ? rbIniHoje() : new Date(Date.now() - 48 * 3600 * 1000);
   const esperando = new Set((botDados.conv || []).map(c=>c.telefone));
-  const por = {};
-  (botDados.recentes || []).forEach(m=>{ if(esperando.has(m.telefone)) return; (por[m.telefone] = por[m.telefone] || []).push(m); });
-  const tels = Object.keys(por).sort((a, b)=> new Date(por[b][0].criado_em) - new Date(por[a][0].criado_em)).slice(0, 25);
-  box.appendChild(el('h2', '', 'Conversas das últimas 48 horas'));
-  box.appendChild(el('p', 'dica', 'Aqui ficam as conversas que já foram atendidas ou que o robô resolveu sozinho. Toque no nome para ler a conversa inteira e, se o cliente escreveu nas últimas 24 horas, mandar uma mensagem.'));
-  if(!tels.length){ box.appendChild(el('div', 'vazio', 'Nenhuma outra conversa nas últimas 48 horas.')); return; }
+  const por = rbPorTel(desde);
   const nomes = {}; (botDados.contatos || []).forEach(c=>{ nomes[c.telefone] = c.nome; });
-  tels.forEach(tel=>{
-    const ms = por[tel].slice().sort((a, b)=> new Date(a.criado_em) - new Date(b.criado_em));
-    const d = el('details', 'cartao'); d.dataset.tel = tel;
-    const ult = ms[ms.length - 1];
-    d.appendChild(el('summary', '', (nomes[tel] || tel) + ' · ' + dataHoraMsg(ult.criado_em) + ' · ' + String(ult.texto || '').replace(/\s+/g, ' ').slice(0, 50)));
-    const chat = el('div'); chat.style.cssText = 'max-height:340px;overflow-y:auto;border:1.5px solid var(--line);border-radius:10px;padding:4px 10px;margin-top:8px;background:#fff;';
-    let feito = false;
-    const abrir = ()=>{ if(feito) return; feito = true; preencherChat(chat, ms); };
-    d.addEventListener('toggle', ()=>{ if(d.open) abrir(); });
-    d.appendChild(chat); if(abertos.has(tel)){ d.open = true; abrir(); }
-    // responder tambem aqui, sem precisar o cliente estar "esperando" (so vale com a janela de 24h aberta)
+  const tels = Object.keys(por).filter(t=>!esperando.has(t));
+  const inf = {}; tels.forEach(t=>{ inf[t] = rbClassifica(t, por[t], desde); });
+  const lista = tels.filter(t=>rbFiltro === 'todos' || inf[t].k === rbFiltro)
+    .sort((a, b)=>new Date(por[b][por[b].length - 1].criado_em) - new Date(por[a][por[a].length - 1].criado_em)).slice(0, 60);
+  box.appendChild(el('h2', '', (rbJanela === 'hoje' ? 'Clientes atendidos hoje' : 'Clientes das últimas 48 horas') + ' (' + tels.length + ')'));
+  const fl = el('div', 'rbFiltros');
+  [['hoje', 'Hoje', 'j'], ['48h', '48 horas', 'j'], ['todos', 'Todos', 'f'], ['robo', '🤖 Robô resolveu', 'f'], ['equipe', '🧑‍🍳 Equipe', 'f'], ['pedido', '📦 Com pedido', 'f']].forEach(([k, r, tipo])=>{
+    const b = el('button', ((tipo === 'j' ? rbJanela : rbFiltro) === k) ? 'on' : '', r); b.type = 'button';
+    b.onclick = ()=>{ if(tipo === 'j') rbJanela = k; else rbFiltro = k; desenharRecentes(); desenharKpis(); };
+    fl.appendChild(b);
+    if(k === '48h'){ const sp = el('span', '', ''); sp.style.cssText = 'width:8px'; fl.appendChild(sp); }
+  });
+  box.appendChild(fl);
+  if(!lista.length){ box.appendChild(el('div', 'vazio', 'Nenhum cliente neste filtro.')); return; }
+  const grade = el('div', 'rbGrid'); box.appendChild(grade);
+  lista.forEach(tel=>{
+    const ms = por[tel], ult = ms[ms.length - 1], f = inf[tel], nm = String(nomes[tel] || '').trim();
+    const todas = (botDados.recentes || []).filter(m=>m.telefone === tel).sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em));
+    const card = el('div', 'rbCard'); card.dataset.tel = tel;
+    const top = el('div', 'rbTop');
+    top.appendChild(el('div', 'rbAv', nm ? nm[0].toUpperCase() : '👤'));
+    const tx = el('div'); tx.style.flex = '1'; tx.style.minWidth = '0';
+    tx.appendChild(el('div', 'rbNm', nm || rbDigitos(tel)));
+    tx.appendChild(el('div', 'rbSub', (nm ? rbDigitos(tel) + ' · ' : '') + hora(ult.criado_em) + ' · ' + ms.length + ' mensagem(ns)'));
+    top.appendChild(tx); card.appendChild(top);
+    const tg = el('div'); tg.appendChild(el('span', 'chip ' + f.cls, f.rot)); card.appendChild(tg);
     const ultEnt = ms.filter(m=>m.sentido === 'entrada').pop();
-    const aberta = !!ultEnt && (Date.now() - new Date(ultEnt.criado_em).getTime()) < 24 * 3600 * 1000;
-    const rap = el('div', 'linha'); rap.style.cssText = 'flex-wrap:wrap;gap:6px;margin-top:8px;';
-    const ta = el('textarea'); ta.maxLength = 1500; ta.disabled = !aberta;
-    ta.placeholder = aberta ? 'Escreva uma mensagem para o cliente...' : 'Passaram mais de 24 horas: só dá para responder quando o cliente escrever de novo.';
-    ta.style.cssText = 'width:100%;min-height:60px;margin-top:8px;padding:9px;border:1.5px solid var(--line);border-radius:9px;font:inherit';
-    ta.value = rascunhos[tel] || ''; ta.oninput = ()=>{ rascunhos[tel] = ta.value; };
-    RAPIDAS.forEach(([rot, fn])=>{
-      const bt = el('button', 'btn cinza peq', rot); bt.type = 'button'; bt.disabled = !aberta;
-      bt.onclick = ()=>{ ta.value = fn(primeiroNomeAt(nomes[tel])); rascunhos[tel] = ta.value; ta.focus(); };
-      rap.appendChild(bt);
-    });
-    d.appendChild(el('div', 'dica', aberta ? 'Escrever para este cliente (toque numa resposta rápida, confira e envie):' : 'Janela de 24h fechada para este cliente.'));
-    d.appendChild(rap); d.appendChild(ta);
-    const linR = el('div', 'linha');
-    const envR = el('button', 'btn verde peq', 'Enviar'); envR.disabled = !aberta;
-    envR.onclick = ()=>{
-      const t = ta.value.trim(); if(!t){ aviso('Escreva a mensagem primeiro.', 'erro'); return; }
-      envR.disabled = true; envR.textContent = 'Enviando...';
-      tentar(async()=>{ await responderCliente(tel, t); rascunhos[tel] = ''; ta.value = ''; await atualizarAtend(true); }, 'Mensagem enviada').then(()=>{ envR.disabled = !aberta; envR.textContent = 'Enviar'; });
+    if(ultEnt){
+      const t = ehMsgPedido(ultEnt) ? 'Pedido enviado pelo site' : String(ultEnt.texto || (ultEnt.midia_tipo ? '[' + ultEnt.midia_tipo + ']' : '')).replace(/\s+/g, ' ');
+      card.appendChild(el('div', 'rbMsg', '“' + t.slice(0, 90) + (t.length > 90 ? '…' : '') + '”'));
+    }
+    const ac = el('div', 'rbAcoes');
+    const bAbrir = el('button', 'btn verde peq', '💬 Ver conversa'); bAbrir.type = 'button';
+    ac.appendChild(bAbrir); ac.appendChild(botaoCopiar(tel)); ac.appendChild(botaoWhats(tel, nm)); card.appendChild(ac);
+    const painel = el('div', 'rbPainel'); card.appendChild(painel);
+    let feito = false;
+    const abrir = ()=>{
+      if(feito) return; feito = true;
+      const chat = el('div'); chat.style.cssText = 'max-height:340px;overflow-y:auto;border:1.5px solid var(--line);border-radius:10px;padding:4px 10px;margin-top:8px;background:#fff;';
+      preencherChat(chat, todas); painel.appendChild(chat);
+      const ultE = todas.filter(m=>m.sentido === 'entrada').pop();
+      const aberta = !!ultE && (Date.now() - new Date(ultE.criado_em).getTime()) < 24 * 3600 * 1000;
+      const rap = el('div', 'linha'); rap.style.cssText = 'flex-wrap:wrap;gap:6px;margin-top:8px;';
+      const ta = el('textarea'); ta.maxLength = 1500; ta.disabled = !aberta;
+      ta.placeholder = aberta ? 'Escreva uma mensagem para o cliente...' : 'Passaram mais de 24 horas: só dá para responder quando o cliente escrever de novo.';
+      ta.style.cssText = 'width:100%;min-height:60px;margin-top:8px;padding:9px;border:1.5px solid var(--line);border-radius:9px;font:inherit';
+      ta.value = rascunhos[tel] || ''; ta.oninput = ()=>{ rascunhos[tel] = ta.value; };
+      RAPIDAS.forEach(([rot, fn])=>{
+        const bt = el('button', 'btn cinza peq', rot); bt.type = 'button'; bt.disabled = !aberta;
+        bt.onclick = ()=>{ ta.value = fn(primeiroNomeAt(nm)); rascunhos[tel] = ta.value; ta.focus(); };
+        rap.appendChild(bt);
+      });
+      painel.appendChild(el('div', 'dica', aberta ? 'Escrever para este cliente (toque numa resposta rápida, confira e envie):' : 'Janela de 24h fechada para este cliente.'));
+      painel.appendChild(rap); painel.appendChild(ta);
+      const envR = el('button', 'btn verde peq', 'Enviar'); envR.disabled = !aberta; envR.style.marginTop = '6px';
+      envR.onclick = ()=>{
+        const t = ta.value.trim(); if(!t){ aviso('Escreva a mensagem primeiro.', 'erro'); return; }
+        envR.disabled = true; envR.textContent = 'Enviando...';
+        tentar(async()=>{ await responderCliente(tel, t); rascunhos[tel] = ''; ta.value = ''; await atualizarAtend(true); }, 'Mensagem enviada').then(()=>{ envR.disabled = !aberta; envR.textContent = 'Enviar'; });
+      };
+      painel.appendChild(envR);
     };
-    linR.appendChild(envR); linR.appendChild(botaoWhats(tel, nomes[tel])); d.appendChild(linR);
-    box.appendChild(d);
+    const alterna = ()=>{ card.classList.toggle('aberto'); const on = card.classList.contains('aberto'); bAbrir.textContent = on ? '✖ Fechar conversa' : '💬 Ver conversa'; if(on) abrir(); };
+    bAbrir.onclick = (ev)=>{ ev.stopPropagation(); alterna(); };
+    top.onclick = alterna;
+    if(abertos.has(tel)) alterna();
+    grade.appendChild(card);
   });
 }
 let tiqueRobo = 0;
@@ -4185,7 +4306,7 @@ async function atualizarAtend(forcar){
   botDados.msgs = botDados.conv.length ? await api(`/rest/v1/bot_mensagens?${fo}&telefone=in.(${botDados.conv.map(x=>x.telefone).join(',')})&order=criado_em.desc&limit=500`) : [];
   sincronizarAtend();
   if(forcar || (++tiqueRobo % 10) === 0){
-    try{ botDados.recentes = await api(`/rest/v1/bot_mensagens?${fo}&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}&order=criado_em.desc&limit=800`); desenharRecentes(); }catch(e){}
+    try{ botDados.recentes = await api(`/rest/v1/bot_mensagens?${fo}&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}&order=criado_em.desc&limit=800`); botDados.pedPaolito = await buscarPedPaolito(); desenharRecentes(); desenharKpis(); }catch(e){}
   }
 }
 window.addEventListener('focus', ()=>{ if(document.title.indexOf('Nova mensagem') >= 0) document.title = 'Gestão — Gran Paolo'; });
@@ -4241,8 +4362,6 @@ async function telaRobo(c){
   topo.appendChild(el('span', 'nome', 'Robô de WhatsApp')); topo.appendChild(el('span', 'chip ' + (cfg.ativo ? 'ok' : 'nao'), cfg.ativo ? 'Ligado' : 'Desligado'));
   st.appendChild(topo);
   st.appendChild(el('div', 'dica', cfg.ativo ? 'Respondendo clientes e avisando sobre os pedidos.' : 'Desligado: não responde ninguém e não envia avisos. Pode ligar quando a conexão com o WhatsApp estiver pronta.'));
-  const ef = botDados.hoje, cont = (s)=>ef.filter(x=>x.status === s).length;
-  st.appendChild(el('div', 'dica', 'Hoje: ' + botDados.entradas + ' mensagem(ns) de clientes · ' + cont('enviado') + ' aviso(s) enviado(s) · ' + cont('sem_janela') + ' sem janela de 24h · ' + cont('erro') + ' com erro.'));
   const bt = el('button', 'btn ' + (cfg.ativo ? 'cinza' : 'verde'), cfg.ativo ? 'Desligar robô' : 'Ligar robô'); bt.style.marginTop = '8px';
   bt.onclick = ()=>{
     if(!cfg.ativo && !confirm('Ligar o robô? Ele passa a responder os clientes e a mandar avisos dos pedidos pelo WhatsApp.')) return;
