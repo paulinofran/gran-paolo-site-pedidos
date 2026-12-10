@@ -3134,6 +3134,12 @@ function csvRelatorio(qual, d){
     d.resumo.por_dia.forEach(x=>L.push(['Dia ' + x.dia, num2(x.faturamento) + ' (' + x.pedidos + ' pedidos)']));
     return lin(['Item', 'Valor'], L);
   }
+  if(qual === 'canais'){
+    const C = d.canais || {canais:[], por_dia:[]};
+    const L = (C.por_dia || []).map(x=>[x.dia, x.canal, x.pedidos, num2(x.faturamento)]);
+    (C.canais || []).forEach(x=>L.push(['TOTAL', x.canal, x.pedidos, num2(x.faturamento)]));
+    return lin(['Dia', 'Origem', 'Pedidos', 'Faturamento'], L);
+  }
   if(qual === 'somado'){
     const m = {}; (d.resumo.por_dia || []).forEach(x=>{ m[x.dia] = m[x.dia] || {n:0, v:0, sn:0, sv:0}; m[x.dia].n = x.pedidos; m[x.dia].v = x.faturamento; });
     ((d.suitable && d.suitable.por_dia) || []).forEach(x=>{ m[x.dia] = m[x.dia] || {n:0, v:0, sn:0, sv:0}; m[x.dia].sn = x.pedidos; m[x.dia].sv = x.faturamento; });
@@ -3151,7 +3157,8 @@ async function carregarRelatorios(){
     const [resumo, produtos, cancelados, bairros, origem] = await Promise.all(['rel_resumo', 'rel_produtos', 'rel_cancelados', 'rel_entregas_bairro', 'rel_origem'].map(f=>rpc(f, a)));
     let suitable = null; try{ suitable = await rpc('rel_suitable_resumo', a); }catch(e){ suitable = null; }   // Suitable: se a Parte CO1 ainda nao rodou, so nao mostra
     let apps = null; try{ apps = await rpc('rel_apps_parceiros', a); }catch(e){ apps = null; }   // Parte CO2
-    relDados = {instalado:true, resumo, produtos, cancelados, bairros, origem, suitable, apps};
+    let canais = null; try{ canais = await rpc('rel_por_canal', a); }catch(e){ canais = null; }   // Parte CQ1: se ainda nao rodou, so nao mostra
+    relDados = {instalado:true, resumo, produtos, cancelados, bairros, origem, suitable, apps, canais};
   }catch(e){
     relDados = {instalado: !/PGRST202|Could not find|404|does not exist/i.test(String(e.message || e)), erro:String(e.message || e)};
   }
@@ -3335,7 +3342,7 @@ async function desenharRoboNumeros(box){
 }
 
 /* ---------- Chamar de volta (WhatsApp): modelo aprovado volta_cliente_sumido ---------- */
-const CAMPANHA_VOLTA = {id:'volta-dez-1', custoMsg:0.32, codigo:'DUPLA59'};   // mesma campanha toda semana: cada pessoa recebe uma vez; a cada semana você chama gente nova
+const CAMPANHA_VOLTA = {id:'volta-combo-dupla', custoMsg:0.32, codigo:'DUPLA59'};   // mesma campanha toda semana: cada pessoa recebe uma vez; a cada semana você chama gente nova
 function sextaFinalVolta(){   // prazo maior: a oferta vale até a sexta da SEMANA SEGUINTE (mantém terça a sexta)
   const d = new Date(); while(d.getDay() !== 5) d.setDate(d.getDate() + 1);
   d.setDate(d.getDate() + 7); return d;
@@ -3658,6 +3665,24 @@ async function telaRelatorios(c, modo){
   resumo.appendChild(el('div', 'dica', 'Por dia (taxas de entrega no período: ' + money(R.taxas_entrega) + ')'));
   resumo.appendChild(tabelaSimples(['Dia', 'Pedidos', 'Faturamento'], R.por_dia.map(x=>[brData(x.dia), x.pedidos, money(x.faturamento)])));
   secaoRel(tVendas, 'resumo', 'Resumo', 'resumo', resumo);
+  if(relDados.canais){
+    const CN = relDados.canais, ORDEM = ['Paolito (robô)', 'Site', 'Salão (mesas)', 'Balcão (PDV)', 'Entrega (PDV)'];
+    const nomes = ORDEM.filter(k=>(CN.canais || []).some(x=>x.canal === k)).concat((CN.canais || []).map(x=>x.canal).filter(k=>!ORDEM.includes(k)));
+    const totP = (CN.canais || []).reduce((t, x)=>t + Number(x.pedidos || 0), 0), totV = (CN.canais || []).reduce((t, x)=>t + Number(x.faturamento || 0), 0);
+    const pc = (a, b)=> b > 0 ? Math.round(a * 100 / b) + '%' : '—';
+    const cx = el('div');
+    cx.appendChild(el('p', 'dica', 'De onde veio cada pedido concluído: o robô (Paolito), o site, o salão (mesas), o balcão (PDV) e as entregas lançadas pela equipe. Fica de fora o que ainda entra pelo Suitable/iFood (veja "Por dia: site novo + Suitable"). Pedidos de teste não entram.' + (Number(CN.testes_ignorados) > 0 ? ' ' + CN.testes_ignorados + ' pedido(s) de teste ignorado(s).' : '')));
+    const linT = nomes.map(k=>{ const x = (CN.canais || []).find(y=>y.canal === k); return [k, x.pedidos + ' (' + pc(Number(x.pedidos), totP) + ')', money(x.faturamento) + ' (' + pc(Number(x.faturamento), totV) + ')', money(x.ticket_medio)]; });
+    linT.push(['TOTAL', totP, money(totV), totP ? money(totV / totP) : money(0)]);
+    cx.appendChild(tabelaSimples(['Origem', 'Pedidos', 'Faturamento', 'Ticket médio'], linT, 'Nenhuma venda neste período.'));
+    const mp = {}; (CN.por_dia || []).forEach(x=>{ (mp[x.dia] = mp[x.dia] || {})[x.canal] = x; });
+    const linD = Object.keys(mp).sort().reverse().map(d=>{
+      let n = 0, v = 0; const cel = nomes.map(k=>{ const x = mp[d][k]; if(!x) return '—'; n += Number(x.pedidos); v += Number(x.faturamento); return x.pedidos + ' · ' + money(x.faturamento); });
+      return [brData(d), ...cel, n + ' · ' + money(v)];
+    });
+    if(linD.length){ cx.appendChild(el('div', 'dica', 'Por dia (pedidos · valor)')); cx.appendChild(tabelaSimples(['Dia', ...nomes, 'Total'], linD)); }
+    secaoRel(tVendas, 'canais', 'Vendas por origem', 'canais', cx);
+  }
   if(SU){
     const mapa = {}; (R.por_dia || []).forEach(x=>{ mapa[x.dia] = mapa[x.dia] || {n:0, v:0, sn:0, sv:0}; mapa[x.dia].n = Number(x.pedidos) || 0; mapa[x.dia].v = Number(x.faturamento) || 0; });
     (SU.por_dia || []).forEach(x=>{ mapa[x.dia] = mapa[x.dia] || {n:0, v:0, sn:0, sv:0}; mapa[x.dia].sn = Number(x.pedidos) || 0; mapa[x.dia].sv = Number(x.faturamento) || 0; });
