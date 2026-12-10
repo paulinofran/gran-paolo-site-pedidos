@@ -871,7 +871,7 @@ function chamarCliente(p){
     const bt = document.createElement('button');
     bt.textContent = o[0];
     bt.style.cssText = 'display:block;width:100%;text-align:left;border:1px solid #ddd;background:#fafafa;border-radius:10px;padding:11px 12px;margin:6px 0;font-size:14px;font-weight:600';
-    bt.onclick = () => { window.open(linkWa(d, o[1]), '_blank'); fechar(); };
+    bt.onclick = () => { window.open(linkWa(d, o[1]), 'wa_gran_paolo'); fechar(); };
     caixa.appendChild(bt);
   });
   const x = document.createElement('button');
@@ -1020,7 +1020,7 @@ function desenhar(){
   if(atendimentos.length){
     const fa = el('div', 'faixa aviso', '💬 ' + atendimentos.length + (atendimentos.length === 1 ? ' cliente pede' : ' clientes pedem') + ' atendimento no WhatsApp: ' + atendimentos.slice(0, 3).map(c => (c.nome || c.telefone)).join(', ') + '. ');
     const la = el('a', '', 'Ver e marcar como atendido'); la.href = 'gestao.html#robo'; la.target = 'gestao'; la.rel = 'noopener'; la.style.color = 'inherit'; la.style.fontWeight = '800'; fa.appendChild(la);
-    atendimentos.slice(0, 3).forEach(c => { const d = String(c.telefone || '').replace(/\D/g, ''); if(!d) return; const bc = el('button', 'chamar', '💬 Chamar ' + (c.nome ? String(c.nome).split(' ')[0] : 'cliente')); bc.onclick = () => window.open(linkWa(d, ''), '_blank'); fa.appendChild(bc); });
+    atendimentos.slice(0, 3).forEach(c => { const d = String(c.telefone || '').replace(/\D/g, ''); if(!d) return; const bc = el('button', 'chamar', '💬 Chamar ' + (c.nome ? String(c.nome).split(' ')[0] : 'cliente')); bc.onclick = () => window.open(linkWa(d, ''), 'wa_gran_paolo'); fa.appendChild(bc); });
     if(atendimentos.some(c => !atendSilenciados.has(c.id))){
       const bv = el('button', 'btn claro', 'Já vi (parar o som)'); bv.id = 'btnJaVi';
       bv.onclick = () => { atendimentos.forEach(c => atendSilenciados.add(c.id)); desenhar(); }; fa.appendChild(bv);

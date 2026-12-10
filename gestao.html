@@ -4072,7 +4072,7 @@ function botaoWhats(tel, nome){      // emergencia: abre a conversa no WhatsApp 
   let n = (typeof telMeta === 'function') ? telMeta(tel) : String(tel || '').replace(/\D/g, '');
   if(n.length === 12 && /^[6-9]/.test(n.slice(4))) n = n.slice(0, 4) + '9' + n.slice(4);   // celular sem o 9 (84 8826-1266 -> 84 98826-1266)
   const a = el('a', 'btn cinza peq', '↗ WhatsApp da loja');
-  if(n){ a.href = 'https://web.whatsapp.com/send?phone=' + n; a.onclick = (ev)=>ev.stopPropagation(); a.target = '_blank'; a.rel = 'noopener'; a.title = 'Abre a conversa com ' + (nome || tel) + ' no WhatsApp da loja'; }
+  if(n){ a.href = 'https://web.whatsapp.com/send?phone=' + n; a.onclick = (ev)=>ev.stopPropagation(); a.target = 'wa_gran_paolo'; a.title = 'Abre a conversa com ' + (nome || tel) + ' no WhatsApp da loja'; }
   else { a.style.opacity = '.5'; a.title = 'Telefone inválido'; }
   a.style.textDecoration = 'none'; a.style.display = 'inline-block';
   return a;
