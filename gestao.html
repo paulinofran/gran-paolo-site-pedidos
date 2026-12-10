@@ -4162,6 +4162,12 @@ function rbCss(){
 }
 const rbDigitos = (t)=>String(t || '').replace(/\D/g, '');
 const rbK8 = (t)=>rbDigitos(t).slice(-8);
+// Numero "bonito": sem o 55 e, no celular de 10 digitos (84 8826-1266), coloca o 9 (84 98826-1266).
+function rbFone(t){
+  let d = rbDigitos(t); if(d.length >= 12 && d.indexOf('55') === 0) d = d.slice(2);
+  if(d.length === 10 && /^[6-9]/.test(d[2])) d = d.slice(0, 2) + '9' + d.slice(2);
+  return d;
+}
 function copiaAntiga(txt, fim){
   const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0;left:-999px'; document.body.appendChild(t); t.select();
   let ok = false; try{ ok = document.execCommand('copy'); }catch(e){}
@@ -4174,19 +4180,21 @@ function copiarTexto(txt, msg){
   copiaAntiga(txt, fim);
 }
 function botaoCopiar(tel){
-  const b = el('button', 'btn cinza peq', '📋 Copiar número'); b.type = 'button'; b.title = 'Copia ' + rbDigitos(tel);
-  b.onclick = (ev)=>{ ev.stopPropagation(); copiarTexto(rbDigitos(tel), 'Número copiado: ' + rbDigitos(tel)); };
+  const b = el('button', 'btn cinza peq', '📋 Copiar número'); b.type = 'button'; b.title = 'Copia ' + rbFone(tel);
+  b.onclick = (ev)=>{ ev.stopPropagation(); copiarTexto(rbFone(tel), 'Número copiado: ' + rbFone(tel)); };
   return b;
 }
 const rbIniHoje = ()=>new Date(agoraLocal().data + 'T00:00:00-03:00');
 function rbPorTel(desde){
+  // junta o mesmo cliente que aparece com e sem o 9 (8488045601 e 84988045601)
+  const mapa = {};
+  (botDados.recentes || []).forEach(m=>{ if(new Date(m.criado_em) < desde) return; const k = rbK8(m.telefone); (mapa[k] = mapa[k] || {tel:rbFone(m.telefone), msgs:[]}).msgs.push(m); });
   const por = {};
-  (botDados.recentes || []).forEach(m=>{ if(new Date(m.criado_em) < desde) return; (por[m.telefone] = por[m.telefone] || []).push(m); });
-  Object.keys(por).forEach(t=>por[t].sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em)));
+  Object.keys(mapa).forEach(k=>{ por[mapa[k].tel] = mapa[k].msgs.sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em)); });
   return por;
 }
 function rbClassifica(tel, ms, desde){
-  if((botDados.conv || []).some(c=>c.telefone === tel)) return {k:'esperando', rot:'⏳ Aguardando a equipe', cls:'nao'};
+  if((botDados.conv || []).some(c=>rbK8(c.telefone) === rbK8(tel))) return {k:'esperando', rot:'⏳ Aguardando a equipe', cls:'nao'};
   const ped = (botDados.pedPaolito || []).filter(p=>rbK8(p.telefone) === rbK8(tel) && new Date(p.criado_em) >= desde);
   if(ped.length) return {k:'pedido', rot:'📦 Pedido pelo Paolito · ' + money(ped.reduce((t, p)=>t + Number(p.total || 0), 0)), cls:'ok'};
   if(ms.some(ehMsgPedido)) return {k:'pedido', rot:'🛒 Pedido do site', cls:'az'};
@@ -4227,10 +4235,10 @@ function desenharRecentes(){
   const abertos = new Set([...box.querySelectorAll('.rbCard.aberto')].map(d=>d.dataset.tel));
   box.textContent = '';
   const desde = rbJanela === 'hoje' ? rbIniHoje() : new Date(Date.now() - 48 * 3600 * 1000);
-  const esperando = new Set((botDados.conv || []).map(c=>c.telefone));
+  const esperando = new Set((botDados.conv || []).map(c=>rbK8(c.telefone)));
   const por = rbPorTel(desde);
-  const nomes = {}; (botDados.contatos || []).forEach(c=>{ nomes[c.telefone] = c.nome; });
-  const tels = Object.keys(por).filter(t=>!esperando.has(t));
+  const nomes = {}; (botDados.contatos || []).forEach(c=>{ const k = rbK8(c.telefone); if(c.nome && String(c.nome).trim()) nomes[k] = c.nome; });
+  const tels = Object.keys(por).filter(t=>!esperando.has(rbK8(t)));
   const inf = {}; tels.forEach(t=>{ inf[t] = rbClassifica(t, por[t], desde); });
   const lista = tels.filter(t=>rbFiltro === 'todos' || inf[t].k === rbFiltro)
     .sort((a, b)=>new Date(por[b][por[b].length - 1].criado_em) - new Date(por[a][por[a].length - 1].criado_em)).slice(0, 60);
@@ -4246,8 +4254,8 @@ function desenharRecentes(){
   if(!lista.length){ box.appendChild(el('div', 'vazio', 'Nenhum cliente neste filtro.')); return; }
   const grade = el('div', 'rbGrid'); box.appendChild(grade);
   lista.forEach(tel=>{
-    const ms = por[tel], ult = ms[ms.length - 1], f = inf[tel], nm = String(nomes[tel] || '').trim();
-    const todas = (botDados.recentes || []).filter(m=>m.telefone === tel).sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em));
+    const ms = por[tel], ult = ms[ms.length - 1], f = inf[tel], nm = String(nomes[rbK8(tel)] || '').trim();
+    const todas = (botDados.recentes || []).filter(m=>rbK8(m.telefone) === rbK8(tel)).sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em));
     const card = el('div', 'rbCard'); card.dataset.tel = tel;
     const top = el('div', 'rbTop');
     top.appendChild(el('div', 'rbAv', nm ? nm[0].toUpperCase() : '👤'));
@@ -4288,7 +4296,7 @@ function desenharRecentes(){
       envR.onclick = ()=>{
         const t = ta.value.trim(); if(!t){ aviso('Escreva a mensagem primeiro.', 'erro'); return; }
         envR.disabled = true; envR.textContent = 'Enviando...';
-        tentar(async()=>{ await responderCliente(tel, t); rascunhos[tel] = ''; ta.value = ''; await atualizarAtend(true); }, 'Mensagem enviada').then(()=>{ envR.disabled = !aberta; envR.textContent = 'Enviar'; });
+        tentar(async()=>{ await responderCliente((ultE && ultE.telefone) || tel, t); rascunhos[tel] = ''; ta.value = ''; await atualizarAtend(true); }, 'Mensagem enviada').then(()=>{ envR.disabled = !aberta; envR.textContent = 'Enviar'; });
       };
       painel.appendChild(envR);
     };
