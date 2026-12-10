@@ -833,10 +833,19 @@ function copiarTexto(texto, alvo){
 function copiarTelefone(tel, alvo){ copiarTexto(String(tel || '').replace(/\D/g, ''), alvo); }
 // "Chamar cliente": abre uma caixinha com mensagens prontas + "Conversa em branco" (voce digita o que quiser). Nada e enviado sozinho:
 // o WhatsApp abre com o texto na caixa de mensagem e voce edita ou apaga antes de enviar.
+// Link do WhatsApp WEB direto (o wa.me abre uma pagina intermediaria e o Chrome pergunta "Abrir WhatsApp?").
+// Tambem corrige celular de DDD+8 digitos sem o 9 (ex.: 84 8826-1266 -> 84 98826-1266).
+function numeroWa(tel){
+  let d = String(tel || '').replace(/\D/g, '');
+  if(!d) return '';
+  if(d.indexOf('55') !== 0 || d.length < 12) d = '55' + d.replace(/^0+/, '');
+  if(d.length === 12 && /^[6-9]/.test(d.slice(4))) d = d.slice(0, 4) + '9' + d.slice(4);
+  return d;
+}
+function linkWa(tel, texto){ return 'https://web.whatsapp.com/send?phone=' + numeroWa(tel) + (texto ? '&text=' + encodeURIComponent(texto) : ''); }
 function chamarCliente(p){
-  let d = String(p.telefone || '').replace(/\D/g, '');
-  if(d.length < 10){ alert('Este pedido não tem um telefone válido.'); return; }
-  if(d.indexOf('55') !== 0) d = '55' + d;
+  let d = numeroWa(p.telefone);
+  if(d.length < 12){ alert('Este pedido não tem um telefone válido.'); return; }
   const nome = String(p.nome || '').trim().split(/\s+/)[0];
   const oi = 'Olá' + (nome ? ', ' + nome : '') + '! Aqui é da Gran Paolo Pizzaria 🍕 Sobre o seu pedido #' + (p.numero || p.id) + ': ';
   const opcoes = [
@@ -862,7 +871,7 @@ function chamarCliente(p){
     const bt = document.createElement('button');
     bt.textContent = o[0];
     bt.style.cssText = 'display:block;width:100%;text-align:left;border:1px solid #ddd;background:#fafafa;border-radius:10px;padding:11px 12px;margin:6px 0;font-size:14px;font-weight:600';
-    bt.onclick = () => { window.open('https://wa.me/' + d + (o[1] ? '?text=' + encodeURIComponent(o[1]) : ''), '_blank'); fechar(); };
+    bt.onclick = () => { window.open(linkWa(d, o[1]), '_blank'); fechar(); };
     caixa.appendChild(bt);
   });
   const x = document.createElement('button');
@@ -1011,7 +1020,7 @@ function desenhar(){
   if(atendimentos.length){
     const fa = el('div', 'faixa aviso', '💬 ' + atendimentos.length + (atendimentos.length === 1 ? ' cliente pede' : ' clientes pedem') + ' atendimento no WhatsApp: ' + atendimentos.slice(0, 3).map(c => (c.nome || c.telefone)).join(', ') + '. ');
     const la = el('a', '', 'Ver e marcar como atendido'); la.href = 'gestao.html#robo'; la.target = 'gestao'; la.rel = 'noopener'; la.style.color = 'inherit'; la.style.fontWeight = '800'; fa.appendChild(la);
-    atendimentos.slice(0, 3).forEach(c => { const d = String(c.telefone || '').replace(/\D/g, ''); if(!d) return; const bc = el('button', 'chamar', '💬 Chamar ' + (c.nome ? String(c.nome).split(' ')[0] : 'cliente')); bc.onclick = () => window.open('https://wa.me/' + (d.length <= 11 ? '55' + d : d), '_blank'); fa.appendChild(bc); });
+    atendimentos.slice(0, 3).forEach(c => { const d = String(c.telefone || '').replace(/\D/g, ''); if(!d) return; const bc = el('button', 'chamar', '💬 Chamar ' + (c.nome ? String(c.nome).split(' ')[0] : 'cliente')); bc.onclick = () => window.open(linkWa(d, ''), '_blank'); fa.appendChild(bc); });
     if(atendimentos.some(c => !atendSilenciados.has(c.id))){
       const bv = el('button', 'btn claro', 'Já vi (parar o som)'); bv.id = 'btnJaVi';
       bv.onclick = () => { atendimentos.forEach(c => atendSilenciados.add(c.id)); desenhar(); }; fa.appendChild(bv);
