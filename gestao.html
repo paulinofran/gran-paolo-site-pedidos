@@ -4300,7 +4300,7 @@ function desenharRecentes(){
       };
       painel.appendChild(envR);
     };
-    const alterna = ()=>{ card.classList.toggle('aberto'); const on = card.classList.contains('aberto'); bAbrir.textContent = on ? '✖ Fechar conversa' : '💬 Ver conversa'; if(on) abrir(); };
+    const alterna = ()=>{ card.classList.toggle('aberto'); const on = card.classList.contains('aberto'); bAbrir.textContent = on ? '✖ Fechar conversa' : '💬 Ver conversa'; if(on){ abrir(); const ch = painel.firstChild; if(ch){ ch.scrollTop = ch.scrollHeight; setTimeout(()=>{ ch.scrollTop = ch.scrollHeight; }, 60); } } };
     bAbrir.onclick = (ev)=>{ ev.stopPropagation(); alterna(); };
     top.onclick = alterna;
     if(abertos.has(tel)) alterna();
