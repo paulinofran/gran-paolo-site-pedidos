@@ -3375,7 +3375,7 @@ async function chamarDeVolta(seg, rotulo){
   const oferta = ofertaVolta();
   const hoje = new Date().getDay(), foraDoDia = (hoje === 1);
   const custo = (qtd * CAMPANHA_VOLTA.custoMsg).toFixed(2).replace('.', ',');
-  if(!confirm('Vai enviar para ' + qtd + ' pessoas do grupo "' + rotulo + '".\n\nMensagem: "Oi, [nome], quanto tempo! ... condição especial para você voltar: ' + oferta + ' ..."' + (foraDoDia ? '\n\nATENÇÃO: hoje a pizzaria está fechada (segunda). O ideal é enviar de terça a domingo, perto do horário de abertura.' : '') + '\n\nCusto aproximado: R$ ' + custo + ' (a Meta cobra cerca de R$ ' + String(CAMPANHA_VOLTA.custoMsg).replace('.', ',') + ' por mensagem entregue).\nQuem respondeu SAIR e quem já recebeu não entra.\n\nConfirmar o envio?')) return;
+  if(!confirm('Vai enviar para ' + qtd + ' pessoas do grupo "' + rotulo + '".\n\nMensagem: "' + (seg === 'ativos' ? 'Oi, [nome]! Que tal repetir aquela pizza? ... ' + oferta + ' ...' : 'Oi, [nome], quanto tempo! ... condição especial para você voltar: ' + oferta + ' ...') + '"' + (foraDoDia ? '\n\nATENÇÃO: hoje a pizzaria está fechada (segunda). O ideal é enviar de terça a domingo, perto do horário de abertura.' : '') + '\n\nCusto aproximado: R$ ' + custo + ' (a Meta cobra cerca de R$ ' + String(CAMPANHA_VOLTA.custoMsg).replace('.', ',') + ' por mensagem entregue).\nQuem respondeu SAIR e quem já recebeu não entra.\n\nConfirmar o envio?')) return;
   aviso('Enviando... não feche esta tela.', 'ok');
   try{
     if(sessao && sessao.expira - Date.now() < 120000) await renovar();
@@ -3502,8 +3502,8 @@ async function desenharSegmentos(box){
       const b = el('button', 'btn cinza peq', 'Baixar planilha');
       b.onclick = async ()=>{ try{ const l = await rpc('gestao_segmento_lista', {p_loja:LOJA, p_segmento:k}); baixarCsv('segmento-' + k + '.csv', '﻿' + ['Nome', 'Telefone', 'Pedidos', 'Ultimo pedido'].join(',') + '\n' + l.map(x=>[x.nome, x.telefone, x.pedidos, x.ultimo_pedido].map(csvCampo).join(',')).join('\n') + '\n'); }catch(e){ aviso('Não consegui baixar a lista agora.', 'erro'); } };
       td.appendChild(b);
-      if(['parados_30', 'parados_60', 'parados_90'].indexOf(k) >= 0){
-        const bw = el('button', 'btn verde peq', 'Chamar de volta'); bw.style.marginLeft = '6px';
+      if(['ativos', 'parados_30', 'parados_60', 'parados_90'].indexOf(k) >= 0){
+        const bw = el('button', 'btn verde peq', k === 'ativos' ? 'Chamar para repetir' : 'Chamar de volta'); bw.style.marginLeft = '6px';
         bw.onclick = ()=>chamarDeVolta(k, r);
         td.appendChild(bw);
         // mostra quantas pessoas podem receber AGORA (sem contar quem recebeu nos ultimos 14 dias)
@@ -3534,13 +3534,15 @@ async function desenharSegmentos(box){
         let cn = []; try{ cn = (await rpc('campanha_resumo_canais', {p_loja:LOJA, p_ini:relPeriodo.ini, p_fim:relPeriodo.fim})) || []; }catch(e){ corpo.appendChild(el('div', 'vazio', erroRelNovo(e, 'CK2', 'o resultado por canal'))); }
         const porChave = {}; cn.forEach(x=>{ porChave[x.campanha + '|' + x.dia_envio] = x; });
         const lc = []; const t = {zp:0, zv:0, op:0, ov:0, sp:0, sv:0, env:0};
-        rs.forEach(c=>{ const x = porChave[c.campanha + '|' + c.dia_envio] || {}; const zv = Number(x.zap_valor || 0), env = Number(c.enviados || 0);
-          t.zp += Number(x.zap_pedidos || 0); t.zv += zv; t.op += Number(x.outros_pedidos || 0); t.ov += Number(x.outros_valor || 0); t.sp += Number(x.suitable_pedidos || 0); t.sv += Number(x.suitable_valor || 0); t.env += env;
-          lc.push([fmtDia(c.dia_envio) + ' · ' + (c.oferta || ofertaDoDia(c.dia_envio)), env, Number(x.zap_pedidos || 0), money(zv), money(env * CAMPANHA_VOLTA.custoMsg), retorno(zv, env)]); });
-        lc.push(['TOTAL', t.env, t.zp, money(t.zv), money(t.env * CAMPANHA_VOLTA.custoMsg), retorno(t.zv, t.env)]);
-        corpo.appendChild(tabelaSimples(['Envio · oferta', 'Enviadas', 'Pedidos', 'Vendeu', 'Custo', 'Retorno'], lc));
-        corpo.appendChild(el('p', 'dica', 'Só entram os pedidos que chegaram pelo link da mensagem de WhatsApp, em até 7 dias. Retorno = vendido ÷ custo do envio (ex.: 9x = R$ 9 vendidos para cada R$ 1 gasto). É faturamento, não lucro. Custo estimado: R$ ' + String(CAMPANHA_VOLTA.custoMsg).replace('.', ',') + ' por mensagem.'));
-        if(t.op || t.sp) corpo.appendChild(el('p', 'dica', 'Também pediram depois da mensagem, mas por outro caminho (não contam no retorno acima): ' + t.op + ' pedido(s) por Instagram, anúncio ou direto no site (' + money(t.ov) + ') e ' + t.sp + ' no Suitable (' + money(t.sv) + ').'));
+        rs.forEach(c=>{ const x = porChave[c.campanha + '|' + c.dia_envio] || {}; const env = Number(c.enviados || 0);
+          const zp = Number(x.zap_pedidos || 0), zv = Number(x.zap_valor || 0), op = Number(x.outros_pedidos || 0), ov = Number(x.outros_valor || 0), sp = Number(x.suitable_pedidos || 0), sv = Number(x.suitable_valor || 0);
+          t.zp += zp; t.zv += zv; t.op += op; t.ov += ov; t.sp += sp; t.sv += sv; t.env += env;
+          const tp = zp + op + sp, tv = zv + ov + sv;
+          lc.push([fmtDia(c.dia_envio) + ' · ' + (c.oferta || ofertaDoDia(c.dia_envio)), env, tp, money(tv), money(env * CAMPANHA_VOLTA.custoMsg), retorno(tv, env), zp + ' / ' + op + ' / ' + sp]); });
+        const tTp = t.zp + t.op + t.sp, tTv = t.zv + t.ov + t.sv;
+        lc.push(['TOTAL', t.env, tTp, money(tTv), money(t.env * CAMPANHA_VOLTA.custoMsg), retorno(tTv, t.env), t.zp + ' / ' + t.op + ' / ' + t.sp]);
+        corpo.appendChild(tabelaSimples(['Envio · oferta', 'Enviadas', 'Pedidos', 'Vendeu', 'Custo', 'Retorno', 'Link WhatsApp / outro caminho / Suitable'], lc));
+        corpo.appendChild(el('p', 'dica', 'Entram todos os pedidos de quem recebeu a mensagem e pediu em até 7 dias depois (pelo link da mensagem, por outro caminho no site ou no Suitable), ligados pelo telefone. Pedido de balcão, salão ou drive sem telefone não dá para ligar. Retorno = vendido ÷ custo do envio (ex.: 9x = R$ 9 vendidos para cada R$ 1 gasto). É faturamento, não lucro. Custo estimado: R$ ' + String(CAMPANHA_VOLTA.custoMsg).replace('.', ',') + ' por mensagem.'));
         const pend = rs.reduce((a, c)=>a + Number(c.pendentes || 0), 0), errs = rs.reduce((a, c)=>a + Number(c.erros || 0), 0), saiu = rs.reduce((a, c)=>a + Number(c.pediram_sair || 0), 0);
         if(pend || errs || saiu) corpo.appendChild(el('p', 'dica', 'Atenção: ' + [saiu ? saiu + ' pessoa(s) pediram para sair da lista' : '', errs ? errs + ' envio(s) com erro' : '', pend ? pend + ' envio(s) pendentes (não são reenviados sozinhos)' : ''].filter(Boolean).join(' · ') + '.'));
         if(PAPEL !== 'leitor'){
