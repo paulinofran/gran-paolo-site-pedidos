@@ -76,6 +76,18 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:1
 #feitos h2{font-size:15px;color:var(--soft)}
 .linha{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);font-size:14px;background:var(--card)}
 .linha button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px}
+#listaFeitos{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.cartao-feito{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.cartao-feito.cancelado{border-left-color:var(--rd);background:#fffafa}
+.cartao-feito .topo{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cartao-feito .num{font-weight:700;font-size:16px}
+.cartao-feito .sel{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--okbg);color:var(--ok)}
+.cartao-feito.cancelado .sel{background:var(--rdbg);color:var(--rd)}
+.cartao-feito .nome{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cartao-feito .info{color:var(--soft);font-size:13px}
+.cartao-feito .total{font-weight:700;font-size:16px}
+.cartao-feito .acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.cartao-feito .acoes button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px}
 
 .modal-fundo{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:60;padding:12px;}
 .modal-pag{background:#fff;border-radius:18px;padding:20px;width:100%;max-width:440px;color:#2A1D15;}
@@ -1074,11 +1086,19 @@ function desenhar(){
   $('feitos').classList.toggle('oculto', !mostrarFeitos);
   const lf = $('listaFeitos'); lf.textContent = '';
   feitos.forEach(p => {
-    const l = el('div', 'linha');
+    const l = el('div', 'cartao-feito' + (p.status === 'cancelado' ? ' cancelado' : ''));
     const hora = p.concluido_em ? new Date(p.concluido_em).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) : '';
-    l.appendChild(el('span', '', '#' + p.numero + ' ' + (p.nome || '') + ' · ' + p.modalidade + ' · ' + money(p.total) + ' · ' + p.status + ' ' + hora));
-    if(p.status === 'concluido' && !p.conta_id){ const bn = el('button', '', '🧾 Imprimir nota'); bn.style.marginRight = '6px'; bn.onclick = () => imprimirNota(p); l.appendChild(bn); }
-    const d = el('button', '', 'Desfazer'); d.onclick = () => mudar(p, 'pronto'); l.appendChild(d);
+    const topo = el('div', 'topo');
+    topo.appendChild(el('span', 'num', '#' + p.numero));
+    topo.appendChild(el('span', 'sel', (p.status === 'cancelado' ? '✕ cancelado' : '✓ concluído') + (hora ? ' ' + hora : '')));
+    l.appendChild(topo);
+    l.appendChild(el('div', 'nome', p.nome || '(sem nome)'));
+    l.appendChild(el('div', 'info', p.modalidade || ''));
+    l.appendChild(el('div', 'total', money(p.total)));
+    const ac = el('div', 'acoes');
+    if(p.status === 'concluido' && !p.conta_id){ const bn = el('button', '', '🧾 Imprimir nota'); bn.onclick = () => imprimirNota(p); ac.appendChild(bn); }
+    const d = el('button', '', 'Desfazer'); d.onclick = () => mudar(p, 'pronto'); ac.appendChild(d);
+    l.appendChild(ac);
     lf.appendChild(l);
   });
 }
