@@ -344,8 +344,42 @@ function semImpressao(p){
 }
 
 /* ---------- ações ---------- */
+// ---- iFood (etapa 2/3): avisa o iFood do andamento dos pedidos que vieram de la ----
+async function ifoodAvisar(p, acao, extra){
+  if(!p || p.canal !== 'ifood') return true;
+  try{
+    const r = await api('/functions/v1/ifood-status', {method: 'POST', body: JSON.stringify(Object.assign({pedido: p.id, acao: acao}, extra || {}))});
+    if(r && r.ok === false) throw new Error(r.erro || 'o iFood recusou');
+    return true;
+  }catch(e){
+    avisoErro('⚠ O iFood NÃO recebeu o aviso do #' + p.numero + ' (' + acao + '). Confira no app do iFood. ' + String((e && e.message) || '').slice(0, 140));
+    return false;
+  }
+}
+// cancelar pedido do iFood: o iFood exige um motivo da lista dele. Devolve true se pode seguir e cancelar aqui.
+async function ifoodCancelar(p, motivoTexto){
+  let lista = [];
+  try{
+    const r = await api('/functions/v1/ifood-status?acao=motivos&pedido=' + encodeURIComponent(p.id));
+    lista = (r && r.motivos) || [];
+  }catch(e){ lista = []; }
+  if(!lista.length) return confirm('Não consegui pegar os motivos do iFood. Cancele também no app do iFood.\n\nCancelar só aqui no painel?');
+  const linhas = lista.map((m, i) => (i + 1) + ' - ' + (m.description || m.cancelCodeId || '?')).join('\n');
+  const esc = parseInt((prompt('Motivo para o iFood (digite o número):\n\n' + linhas) || '').trim(), 10);
+  if(!(esc >= 1 && esc <= lista.length)) { alert('Cancelamento não feito: escolha um número da lista.'); return false; }
+  const ok = await ifoodAvisar(p, 'cancelar', {codigo: lista[esc - 1].cancelCodeId || lista[esc - 1].code, motivo: motivoTexto || lista[esc - 1].description});
+  if(ok) return true;
+  return confirm('O iFood não aceitou o cancelamento. Cancelar só aqui no painel mesmo assim?');
+}
 async function mudar(p, status){
-  try{ await rpc('painel_mudar_status', {p_pedido: p.id, p_status: status}); await carregar(); }
+  try{
+    await rpc('painel_mudar_status', {p_pedido: p.id, p_status: status});
+    if(p.canal === 'ifood'){
+      if(status === 'cozinha' && p.status === 'novo') await ifoodAvisar(p, 'preparo');
+      else if(status === 'pronto') await ifoodAvisar(p, 'pronto');
+    }
+    await carregar();
+  }
   catch(e){ avisoErro('Não consegui atualizar o pedido #' + p.numero + '. Tente de novo.'); }
 }
 const FORMAS_PAG = ['Pix', 'Dinheiro', 'Débito', 'Crédito'];
@@ -693,7 +727,7 @@ async function avancar(p){
 }
 function pagoOnlineSite(p){ return !!p.pix_conferido_em && /online/i.test(p.pagamento || ''); }   // Pix/cartao pago pelo site: forma travada, nao pergunta
 async function saiuComMotoboy(p){
-  try{ await rpc('painel_saiu_com_motoboy', {p_pedido: p.id}); await carregar(); }
+  try{ await rpc('painel_saiu_com_motoboy', {p_pedido: p.id}); if(p.canal === 'ifood') await ifoodAvisar(p, 'saiu'); await carregar(); }
   catch(e){ avisoErro('Não consegui mandar o #' + p.numero + ' para "Com o motoboy". (A Parte CP precisa estar instalada no Supabase.)'); }
 }
 async function acertarEntrega(p){
@@ -896,6 +930,7 @@ function cartao(p){
   else topo.appendChild(el('span', 'tempo ' + t.cor, t.texto));
   c.appendChild(topo);
   const meta = el('div', 'meta');
+  if(p.canal === 'ifood') meta.appendChild(el('span', 'tipo', '🛵 iFood'));
   meta.appendChild(el('span', 'tipo ' + classeTipo(p.modalidade), p.modalidade || ''));
   meta.appendChild(el('span', '', money(p.total)));
   const pagoOnline = !!p.pix_conferido_em && /online/i.test(p.pagamento || '');   // Pix/cartao pago pelo site: o Mercado Pago ja confirmou
@@ -966,6 +1001,7 @@ function cartao(p){
     if(!confirm('Cancelar o pedido #' + p.numero + '?' + (ret && pagoRetirada(p) ? '\n\nATENÇÃO: este pedido já foi PAGO. Depois de cancelar, desfaça o pagamento no PDV (Caixa).' : ''))) return;
     const motivo = (prompt('Motivo do cancelamento (opcional):') || '').trim();
     if(ret){ try{ await rpc('mesa_cancelar_pedido', {p_loja: LOJA, p_pedido: p.id, p_motivo: motivo || 'Cancelado no painel'}); await carregar(); }catch(e){ avisoErro('Não consegui cancelar a retirada: ' + ((e && e.message) || 'tente de novo')); } return; }
+    if(p.canal === 'ifood' && !(await ifoodCancelar(p, motivo))) return;
     await mudar(p, 'cancelado');
     if(motivo){ try{ await rpc('painel_motivo_cancelamento', {p_pedido: p.id, p_motivo: motivo}); }catch(e){} }     // sem a Parte H, so nao anota o motivo
   };
