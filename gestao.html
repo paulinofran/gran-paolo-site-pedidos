@@ -3042,6 +3042,7 @@ async function desenharCrm(box){
 function telaClientes(c){
   const crm = el('div'); c.appendChild(crm); desenharCrm(crm);
   const fidBox = el('div'); c.appendChild(fidBox); desenharFidelidade(fidBox, periodoDoPreset('mes'));
+  const avRetBox = el('div'); c.appendChild(avRetBox); desenharAvisosRetorno(avRetBox, periodoDoPreset('30'));
   c.appendChild(el('h2', '', 'Saldo de um cliente'));
   c.appendChild(el('p', 'dica', 'Veja o saldo de um cliente, o extrato e faça ajustes (cortesia, correção, saldo importado).'));
   const tel = el('input', 'busca'); tel.type = 'tel'; tel.placeholder = 'WhatsApp (84 99999-0000) ou o nome do cliente'; c.appendChild(tel);
@@ -3425,6 +3426,32 @@ async function desenharFidelidade(box, per){
   const nota = el('div', 'pn-sub', 'Cerca de ' + vp + '% dos pedidos do período usaram cashback ou fidelidade (um pedido pode usar os dois). O desconto dado já está dentro do "Vendido" como valor pago.'); nota.style.marginTop = '6px'; corpo.appendChild(nota);
 }
 
+/* ---------- Retorno dos avisos de cashback e fidelidade (Marketing e Robô) ---------- */
+async function desenharAvisosRetorno(box, per){
+  per = per || periodoDoPreset('30');
+  box.textContent = '';
+  box.appendChild(el('h2', '', 'Avisos de cashback e fidelidade: retorno'));
+  const corpo = el('div'); corpo.appendChild(el('div', 'vazio', 'Calculando...')); box.appendChild(corpo);
+  let d;
+  try{ d = await rpc('avisos_retorno', {p_loja:LOJA, p_ini:per.ini, p_fim:per.fim}); }
+  catch(e){ corpo.textContent = ''; corpo.appendChild(el('div', 'vazio', erroRelNovo(e, 'CH1', 'o retorno dos avisos'))); return; }
+  corpo.textContent = '';
+  d = d || []; const n = x=>Number(x) || 0;
+  const nomes = {cashback_vencendo:'Cashback vencendo', fidelidade_pontos:'Pontos de fidelidade'};
+  corpo.appendChild(el('p', 'dica', 'Avisos enviados de ' + brData(per.ini) + ' a ' + brData(per.fim) + '. "Responderam" = o cliente escreveu em até 3 dias. "Pediram" = fez pedido concluído em até 5 dias depois do aviso. Cada aviso custa cerca de R$ 0,32.'));
+  if(!d.length){ corpo.appendChild(el('div', 'vazio', 'Nenhum aviso enviado neste período.')); return; }
+  const por = {};
+  d.forEach(x=>{ const t = por[x.tipo] = por[x.tipo] || {env:0, resp:0, ped:0, vend:0, desc:0};
+    t.env += n(x.enviados); t.resp += n(x.responderam); t.ped += n(x.pediram); t.vend += n(x.vendido); t.desc += n(x.desconto); });
+  const pc = (a, b)=> b > 0 ? Math.round(a * 100 / b) + '%' : '—';
+  corpo.appendChild(tabelaSimples(['Aviso', 'Enviados', 'Responderam', 'Pediram', 'Vendido', 'Desconto usado', 'Custo do envio'],
+    Object.keys(por).map(k=>{ const t = por[k]; return [nomes[k] || k, pnInt(t.env), pnInt(t.resp) + ' (' + pc(t.resp, t.env) + ')', pnInt(t.ped) + ' (' + pc(t.ped, t.env) + ')', money(t.vend), money(t.desc), money(t.env * 0.32)]; })));
+  corpo.appendChild(el('div', 'dica', 'Por dia de envio'));
+  corpo.appendChild(tabelaSimples(['Dia', 'Aviso', 'Enviados', 'Responderam', 'Pediram', 'Vendido'],
+    d.map(x=>[brData(x.dia), nomes[x.tipo] || x.tipo, pnInt(n(x.enviados)), pnInt(n(x.responderam)), pnInt(n(x.pediram)), money(n(x.vendido))])));
+  const nota = el('div', 'pn-sub', 'Atenção: o "Vendido" é tudo o que a pessoa pediu depois do aviso, mesmo que o pedido não tenha sido por causa dele. Avisos dos últimos 5 dias ainda podem ganhar pedidos.'); nota.style.marginTop = '6px'; corpo.appendChild(nota);
+}
+
 async function desenharGastosMeta(box, relDados){
   box.textContent = '';
   box.appendChild(el('h2', '', 'Gasto com anúncios (Meta)'));
@@ -3724,6 +3751,7 @@ async function telaRelatorios(c, modo){
   const funilBox = el('div'); tMkt.appendChild(funilBox); desenharFunil(funilBox);
   const diaBox = el('div'); tMkt.appendChild(diaBox); desenharVisitasDia(diaBox);
   const roboBox = el('div'); tMkt.appendChild(roboBox); desenharRoboNumeros(roboBox);
+  const avBox = el('div'); tMkt.appendChild(avBox); desenharAvisosRetorno(avBox, relPeriodo);
   const segBox = el('div'); tMkt.appendChild(segBox); desenharSegmentos(segBox);
   const linksBox = el('div'); tMkt.appendChild(linksBox); montarGeradorLinks(linksBox);
 
@@ -4421,6 +4449,8 @@ async function telaRobo(c){
   }, 5000);
 
   desenharContatos(c);
+
+  const avRoboBox = el('div'); c.appendChild(avRoboBox); desenharAvisosRetorno(avRoboBox, periodoDoPreset('30'));
 
   c.appendChild(el('h2', '', 'Ajustes'));
   const aj = el('div', 'cartao'); const lk = el('input'); lk.value = cfg.link_site; lk.style.width = '100%';
