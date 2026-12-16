@@ -1664,7 +1664,7 @@ async function carregarCategoriasConta(){
   }catch(e){}
   CATS_CONTA = Object.assign({}, CATS_PADRAO); CATS_META = {};
 }
-let filtroContas = {status:'pendente', de:'', ate:'', cat:'', forn:''};
+let filtroContas = {status:'pendente', de:'', ate:'', cat:'', forn:'', q:''};
 
 // le o codigo do boleto (47 digitos da linha digitavel ou 44 do codigo de barras)
 function lerBoleto(txt){
@@ -1930,8 +1930,13 @@ async function telaContas(c){
       rhist.appendChild(el('div', '', '✔ ' + nome + ' · ' + money(v) + ' no ' + k.nome + (r.n > 1 ? ' em ' + r.n + 'x' : '') + ' · fatura vence ' + dataBR(r.primeira) + (rpagaF.checked ? ' (já paga)' : '')));
       rd.value = ''; rv.value = ''; rd.focus(); return;
     }
+    if(rforma.value !== 'gaveta'){
+      const igual = contas.find(x=>String(x.fornecedor || '').trim().toLowerCase() === nome.toLowerCase() && Math.abs(Number(x.valor || 0) - v) < 0.005 && (x.data_pagamento || x.vencimento) === dia);
+      if(igual && !confirm('Atenção: já existe uma conta de "' + nome + '" de ' + money(v) + ' em ' + dataBR(dia) + '. Lançar de novo mesmo assim?')) return;
+    }
     if(rforma.value === 'gaveta') await rpc('caixa_saida_add', {p_loja:LOJA, p_valor:v, p_descricao:nome, p_dia:dia});
     else await inserir('contas_pagar', {loja_id:LOJA, fornecedor:nome, categoria:rcat.value, valor:v, vencimento:dia, status:'paga', forma_pagamento:rforma.value, data_pagamento:dia});
+    if(rforma.value !== 'gaveta') contas.push({fornecedor:nome, valor:v, status:'paga', vencimento:dia, data_pagamento:dia, categoria:rcat.value});
     rhist.appendChild(el('div', '', '✔ ' + nome + ' · ' + money(v) + ' · ' + rforma.options[rforma.selectedIndex].textContent.replace('💵 ', '').replace(/ \(.*\)/, '') + ' · ' + dataBR(dia)));
     rd.value = ''; rv.value = ''; rd.focus();
   }, 'Gasto lançado');
@@ -2039,6 +2044,11 @@ async function telaContas(c){
   c.appendChild(blocoRepetir(contas));
   c.appendChild(blocoCategorias(contas));
 
+  // busca nas contas (16/12/2026)
+  const bq = el('input'); bq.type = 'search'; bq.placeholder = '🔍 Buscar nas contas: nome, valor ou dia (ex.: gâmi, 450, 02/12)'; bq.value = filtroContas.q || '';
+  bq.style.cssText = 'margin-top:10px;width:100%;font-size:16px;padding:10px 12px;border:2px solid var(--verde);border-radius:12px';
+  c.appendChild(bq);
+  c.appendChild(el('div', 'dica', 'Com a busca preenchida, ela procura em todas as contas, pagas e pendentes, de qualquer data. Os filtros abaixo só valem com a busca vazia.'));
   // filtros
   const fil = el('div', 'linha'); fil.style.marginTop = '10px';
   [['pendente','Pendentes'],['paga','Pagas'],['todas','Todas']].forEach(([k, r])=>{ const b = el('button', 'btn ' + (filtroContas.status === k ? 'verde' : 'cinza'), r); b.onclick = ()=>{ filtroContas.status = k; desenhar(); }; fil.appendChild(b); });
@@ -2062,23 +2072,41 @@ async function telaContas(c){
   const ff = el('select'); const of0 = el('option', '', 'Todos os fornecedores'); of0.value = ''; ff.appendChild(of0);
   nomesForn.forEach(n=>{ const o = el('option', '', n); o.value = n; ff.appendChild(o); }); ff.value = filtroContas.forn;
   ff.onchange = ()=>{ filtroContas.forn = ff.value; desenhar(); }; c.appendChild(campo('Filtrar a lista por fornecedor', ff));
-  let lista = contas.filter(x=> filtroContas.status === 'todas' || (filtroContas.status === 'paga') === (x.status === 'paga'));
-  if(filtroContas.forn) lista = lista.filter(x=>String(x.fornecedor).toLowerCase() === filtroContas.forn.toLowerCase());
+  // BUSCA (16/12/2026): quando tem texto na busca, procura em TODAS as contas (pagas e pendentes, qualquer data)
+  const semAcento = (t)=>String(t == null ? '' : t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const textoConta = (x)=>{
+    const dd = (d)=>d ? dataBR(d) + ' ' + dataBR(d).slice(0, 5) : '', vv = Number(x.valor || 0);
+    return semAcento([x.fornecedor, x.observacao, catNomeCurto(x.categoria), x.status === 'paga' ? 'paga' : 'pendente', dd(x.vencimento), dd(x.data_pagamento), vv.toFixed(2), vv.toFixed(2).replace('.', ','), money(vv)].join(' | '));
+  };
   const ref = (x) => (x.status === 'paga' ? (x.data_pagamento || x.vencimento) : x.vencimento) || '';
-  if(filtroContas.cat) lista = lista.filter(x=>(x.categoria || 'outros') === filtroContas.cat);
-  if(filtroContas.de) lista = lista.filter(x=>ref(x) >= filtroContas.de);
-  if(filtroContas.ate) lista = lista.filter(x=>ref(x) && ref(x) <= filtroContas.ate);
-  if(!lista.length){ c.appendChild(el('div', 'vazio', contas.length ? 'Nenhuma conta com esse filtro.' : 'Nenhuma conta lançada ainda. Toque em "+ Nova conta".')); return; }
-  // total do que esta filtrado
-  const somaL = (arr)=>arr.reduce((t, x)=>t + Number(x.valor || 0), 0);
-  const pagasL = lista.filter(x=>x.status === 'paga'), pendL = lista.filter(x=>x.status !== 'paga');
-  const tot = el('div', 'cartao'); tot.style.background = '#EEF6EE';
-  const partes = [filtroContas.cat ? (CATS_CONTA[filtroContas.cat] || filtroContas.cat) : 'Todas as categorias', filtroContas.forn || 'todos os fornecedores', filtroContas.de || filtroContas.ate ? (dataBR(filtroContas.de) || '...') + ' a ' + (dataBR(filtroContas.ate) || '...') : 'todo o período'];
-  tot.appendChild(el('div', 'dica', partes.join(' · ')));
-  const tg = el('div', 'nome', lista.length + ' conta(s) · ' + money(somaL(lista))); tg.style.fontSize = '1.3em'; tot.appendChild(tg);
-  tot.appendChild(el('div', 'dica', 'Pagas: ' + pagasL.length + ' (' + money(somaL(pagasL)) + ') · A pagar: ' + pendL.length + ' (' + money(somaL(pendL)) + ')'));
-  c.appendChild(tot);
-  lista.forEach(x=>c.appendChild(cartaoConta(x, forn)));
+  const caixaLista = el('div'); c.appendChild(caixaLista);
+  const pintar = ()=>{
+    caixaLista.textContent = '';
+    const termos = semAcento(filtroContas.q || '').split(/\s+/).filter(Boolean);
+    let lista;
+    if(termos.length){
+      lista = contas.filter(x=>{ const tx = textoConta(x); return termos.every(t=>tx.indexOf(t) >= 0); });
+      lista.sort((a, b)=>String(ref(b)).localeCompare(String(ref(a))));
+    }else{
+      lista = contas.filter(x=> filtroContas.status === 'todas' || (filtroContas.status === 'paga') === (x.status === 'paga'));
+      if(filtroContas.forn) lista = lista.filter(x=>String(x.fornecedor).toLowerCase() === filtroContas.forn.toLowerCase());
+      if(filtroContas.cat) lista = lista.filter(x=>(x.categoria || 'outros') === filtroContas.cat);
+      if(filtroContas.de) lista = lista.filter(x=>ref(x) >= filtroContas.de);
+      if(filtroContas.ate) lista = lista.filter(x=>ref(x) && ref(x) <= filtroContas.ate);
+    }
+    if(!lista.length){ caixaLista.appendChild(el('div', 'vazio', termos.length ? 'Nada encontrado com essa busca (procurei em todas as contas, pagas e pendentes).' : (contas.length ? 'Nenhuma conta com esse filtro.' : 'Nenhuma conta lançada ainda. Toque em "+ Nova conta".'))); return; }
+    const somaL = (arr)=>arr.reduce((t, x)=>t + Number(x.valor || 0), 0);
+    const pagasL = lista.filter(x=>x.status === 'paga'), pendL = lista.filter(x=>x.status !== 'paga');
+    const tot = el('div', 'cartao'); tot.style.background = '#EEF6EE';
+    const partes = termos.length ? ['Busca: "' + filtroContas.q.trim() + '"', 'em todas as contas (pagas e pendentes, qualquer data)'] : [filtroContas.cat ? (CATS_CONTA[filtroContas.cat] || filtroContas.cat) : 'Todas as categorias', filtroContas.forn || 'todos os fornecedores', filtroContas.de || filtroContas.ate ? (dataBR(filtroContas.de) || '...') + ' a ' + (dataBR(filtroContas.ate) || '...') : 'todo o período'];
+    tot.appendChild(el('div', 'dica', partes.join(' · ')));
+    const tg = el('div', 'nome', lista.length + ' conta(s) · ' + money(somaL(lista))); tg.style.fontSize = '1.3em'; tot.appendChild(tg);
+    tot.appendChild(el('div', 'dica', 'Pagas: ' + pagasL.length + ' (' + money(somaL(pagasL)) + ') · A pagar: ' + pendL.length + ' (' + money(somaL(pendL)) + ')'));
+    caixaLista.appendChild(tot);
+    lista.forEach(x=>caixaLista.appendChild(cartaoConta(x, forn)));
+  };
+  bq.oninput = ()=>{ filtroContas.q = bq.value; pintar(); };
+  pintar();
 }
 
 
