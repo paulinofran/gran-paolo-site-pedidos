@@ -4235,7 +4235,7 @@ async function rbCarregarDia(dia){
     const a = encodeURIComponent(ini.toISOString()), b = encodeURIComponent(fim.toISOString());
     const f = 'loja_id=eq.' + LOJA;
     rbDiaMsgs = await buscarTodos(`/rest/v1/bot_mensagens?${f}&criado_em=gte.${a}&criado_em=lt.${b}&order=criado_em.asc,id.asc`);
-    rbDiaPed = await api(`/rest/v1/pedidos?select=telefone,total,criado_em&${f}&obs=ilike.${encodeURIComponent('*[Paolito]*')}&status=neq.cancelado&criado_em=gte.${a}&criado_em=lt.${b}`);
+    rbDiaPed = await api(`/rest/v1/pedidos?select=telefone,total,criado_em,obs,canal,origem&${f}&status=neq.cancelado&criado_em=gte.${a}&criado_em=lt.${b}`);
     try{ rbDiaFila = await api(`/rest/v1/bot_fila?select=status&${f}&criado_em=gte.${a}&criado_em=lt.${b}&limit=2000`); }catch(e){ rbDiaFila = []; }
   }catch(e){ rbDiaMsgs = []; rbDiaPed = []; rbDiaFila = []; rbDiaErro = String(e.message || e); }
   rbDiaCarregando = false; desenharRecentes(); desenharKpis();
@@ -4248,17 +4248,33 @@ function rbPorTel(desde){
   Object.keys(mapa).forEach(k=>{ por[mapa[k].tel] = mapa[k].msgs.sort((a, b)=>new Date(a.criado_em) - new Date(b.criado_em)); });
   return por;
 }
+// De onde veio o pedido: paolito (robo montou), link (cliente clicou no link que o robo mandou), site (outros), loja (equipe: mesa/PDV/entrega), teste
+function rbTipoPed(p){
+  const og = p.origem && typeof p.origem === 'object' ? p.origem : null;
+  const u = JSON.stringify(og ? (og.ultima || og) : ''), tudo = JSON.stringify(og || '');
+  if(/"(utm_source|utm_medium|utm_campaign|origem)"\s*:\s*"teste/i.test(tudo)) return 'teste';
+  if(/\[Paolito\]/i.test(p.obs || '')) return 'paolito';
+  if(/"utm_medium"\s*:\s*"robo"/i.test(u)) return 'link';
+  if(p.canal) return 'loja';
+  return 'site';
+}
+const rbSoma = (l)=>l.reduce((t, p)=>t + Number(p.total || 0), 0);
 function rbClassifica(tel, ms, desde){
   if((botDados.conv || []).some(c=>rbK8(c.telefone) === rbK8(tel))) return {k:'esperando', rot:'⏳ Aguardando a equipe', cls:'nao'};
-  const ped = rbPeds().filter(p=>rbK8(p.telefone) === rbK8(tel) && new Date(p.criado_em) >= desde);
-  if(ped.length) return {k:'pedido', rot:'📦 Pedido pelo Paolito · ' + money(ped.reduce((t, p)=>t + Number(p.total || 0), 0)), cls:'ok'};
-  if(ms.some(ehMsgPedido)) return {k:'pedido', rot:'🛒 Pedido do site', cls:'az'};
+  const ped = rbPeds().filter(p=>rbK8(p.telefone) === rbK8(tel) && new Date(p.criado_em) >= desde && rbTipoPed(p) !== 'teste');
+  const de = (t)=>ped.filter(p=>rbTipoPed(p) === t);
+  if(de('paolito').length) return {k:'pedido', rot:'📦 Pedido pelo Paolito · ' + money(rbSoma(de('paolito'))), cls:'ok'};
+  if(de('link').length) return {k:'pedido', rot:'🔗 Pedido pelo link do robô · ' + money(rbSoma(de('link'))), cls:'ok'};
+  if(de('site').length || ms.some(ehMsgPedido)) return {k:'pedido', rot:'🛒 Pedido do site' + (de('site').length ? ' · ' + money(rbSoma(de('site'))) : ''), cls:'az'};
   if(ms.some(m=>m.sentido !== 'entrada' && m.acao === 'humano_painel')) return {k:'equipe', rot:'🧑‍🍳 Equipe atendeu', cls:'am'};
-  return {k:'robo', rot:'🤖 Robô resolveu', cls:'ok'};
+  if(de('loja').length) return {k:'acomp', rot:'📍 Pedido feito na loja · só acompanhou', cls:'az'};
+  if(!ms.some(m=>m.sentido === 'entrada')) return {k:'aviso', rot:'🔔 Só aviso automático', cls:''};
+  if(ms.some(m=>m.sentido !== 'entrada' && m.acao === 'sair_lista')) return {k:'sair', rot:'🚫 Pediu para sair da lista', cls:'nao'};
+  return {k:'robo', rot:'💬 Robô respondeu (sem pedido)', cls:'ok'};
 }
 async function buscarPedPaolito(){
   try{
-    return await api(`/rest/v1/pedidos?select=telefone,total,criado_em&loja_id=eq.${LOJA}&obs=ilike.${encodeURIComponent('*[Paolito]*')}&status=neq.cancelado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}`);
+    return await api(`/rest/v1/pedidos?select=telefone,total,criado_em,obs,canal,origem&loja_id=eq.${LOJA}&status=neq.cancelado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}`);
   }catch(e){ return botDados.pedPaolito || []; }
 }
 function desenharKpis(){
@@ -4266,16 +4282,19 @@ function desenharKpis(){
   rbCss(); box.textContent = '';
   const dia = rbJanela === 'dia' && rbDia, ini = dia ? rbDiaIni() : rbIniHoje(), por = rbPorTel(ini), tels = Object.keys(por);
   const ks = tels.map(t=>rbClassifica(t, por[t], ini).k), n = (k)=>ks.filter(x=>x === k).length;
-  const pedHoje = rbPeds().filter(p=>new Date(p.criado_em) >= ini);
-  const valor = pedHoje.reduce((t, p)=>t + Number(p.total || 0), 0);
+  const pedJan = rbPeds().filter(p=>new Date(p.criado_em) >= ini && rbTipoPed(p) !== 'teste');
+  const de = (t)=>pedJan.filter(p=>rbTipoPed(p) === t), vl = (l)=>l.length ? ' · ' + money(rbSoma(l)) : '';
   const ef = dia ? rbDiaFila : (botDados.hoje || []), cont = (s)=>ef.filter(x=>x.status === s).length;
   const esp = (botDados.conv || []).length;
   const extra = [cont('sem_janela') ? cont('sem_janela') + ' sem janela de 24h' : '', cont('erro') ? cont('erro') + ' com erro' : ''].filter(Boolean).join(' · ');
   const itens = [
     [tels.length, dia ? 'clientes falaram em ' + rbDiaBR() : 'clientes falaram hoje', ''],
-    [n('robo'), 'o robô resolveu sozinho', 'ok'],
+    [n('robo'), 'o robô respondeu (sem pedido)', 'ok'],
     [n('equipe'), 'a equipe atendeu', 'am'],
-    [pedHoje.length, 'pedidos pelo Paolito' + (pedHoje.length ? ' · ' + money(valor) : ''), 'az'],
+    [de('paolito').length, 'pedidos feitos pelo Paolito' + vl(de('paolito')), 'az'],
+    [de('link').length, 'pedidos pelo link do robô (site)' + vl(de('link')), 'az'],
+    [de('site').length, 'outros pedidos do site (sem robô)' + vl(de('site')), ''],
+    [n('acomp'), 'só acompanharam pedido da loja', ''],
     [esp, 'aguardando atendimento', esp ? 'rd' : ''],
     [cont('enviado'), 'avisos enviados' + (extra ? ' · ' + extra : ''), ''],
   ];
@@ -4299,7 +4318,7 @@ function desenharRecentes(){
     .sort((a, b)=>new Date(por[b][por[b].length - 1].criado_em) - new Date(por[a][por[a].length - 1].criado_em)).slice(0, 60);
   box.appendChild(el('h2', '', (rbJanela === 'dia' ? 'Clientes atendidos em ' + (rbDiaBR() || '...') : (rbJanela === 'hoje' ? 'Clientes atendidos hoje' : 'Clientes das últimas 48 horas')) + ' (' + tels.length + ')'));
   const fl = el('div', 'rbFiltros');
-  [['hoje', 'Hoje', 'j'], ['48h', '48 horas', 'j'], ['todos', 'Todos', 'f'], ['robo', '🤖 Robô resolveu', 'f'], ['equipe', '🧑‍🍳 Equipe', 'f'], ['pedido', '📦 Com pedido', 'f']].forEach(([k, r, tipo])=>{
+  [['hoje', 'Hoje', 'j'], ['48h', '48 horas', 'j'], ['todos', 'Todos', 'f'], ['robo', '💬 Robô respondeu', 'f'], ['equipe', '🧑‍🍳 Equipe', 'f'], ['pedido', '📦 Com pedido', 'f'], ['acomp', '📍 Só acompanhou', 'f'], ['aviso', '🔔 Só avisos', 'f']].forEach(([k, r, tipo])=>{
     const b = el('button', ((tipo === 'j' ? rbJanela : rbFiltro) === k) ? 'on' : '', r); b.type = 'button';
     b.onclick = ()=>{ if(tipo === 'j') rbJanela = k; else rbFiltro = k; desenharRecentes(); desenharKpis(); };
     fl.appendChild(b);
