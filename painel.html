@@ -291,9 +291,22 @@ function tom(freq, inicio, dur, vol, tipo){
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   o.start(t0); o.stop(t0 + dur + 0.05);
 }
-function tocarPedido(){            // SIRENE de pedido novo: duas notas alternadas, forte e longa (~3,5 s)
+/* sino suave: fundamental + parciais, decai devagar (usado nos sons novos) */
+function sino(freq, inicio, vol){
+  tom(freq, inicio, 1.4, vol, 'sine');
+  tom(freq * 2.01, inicio, 0.9, vol * 0.5, 'sine');
+  tom(freq * 2.76, inicio, 0.6, vol * 0.3, 'sine');
+  tom(freq * 5.4, inicio, 0.25, vol * 0.15, 'sine');
+}
+function tocarPedido(origem){      // pedido novo: HARPA (arpejo suave, 2x) | iFood: MARIMBA alegre (2x). Trocar sons = so mexer aqui
   if(!somAtivo || !ctxAudio) return;
-  try{ for(let i = 0; i < 10; i++) tom(i % 2 ? 1397 : 988, i * 0.34, 0.3, 1.0, 'square'); }catch(e){}
+  try{
+    if(origem === 'ifood'){
+      for(let r = 0; r < 2; r++) [784, 988, 1175, 988, 1319].forEach((f, i) => { tom(f, r * 1.2 + i * 0.13, 0.35, 0.7, 'sine'); tom(f * 4, r * 1.2 + i * 0.13, 0.06, 0.25, 'sine'); });
+    }else{
+      for(let r = 0; r < 2; r++) [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => { sino(f, r * 1.4 + i * 0.09, 0.35); });
+    }
+  }catch(e){}
   piscarPedido();
 }
 let piscaTimer = null;
@@ -1121,7 +1134,7 @@ async function carregar(){
     // toca na 1a vez que o pedido aparece: 'novo' OU ja em 'cozinha' (o agente aceita sozinho em ~4 s e a tela pode nao pegar o 'novo' a tempo)
     const novosAgora = ativos.filter(p => !vistos.has(p.id) && (p.status === 'novo' || (p.status === 'cozinha' && !p.conta_id && !p.pix_retido)));
     ativos.forEach(p => vistos.add(p.id));
-    if(novosAgora.length && !primeiraCarga) tocarPedido();
+    if(novosAgora.length && !primeiraCarga) tocarPedido(novosAgora.some(p => p.canal === 'ifood') ? 'ifood' : null);
     primeiraCarga = false;
     fiscal = (fc && fc[0]) ? {ativo: fc[0].ativo === true, etapa: fc[0].emitir_em || 'concluido'} : {ativo:false, etapa:'concluido'};
     atendimentos = at || [];
@@ -1149,7 +1162,7 @@ function ligarTimers(){
   timers.forEach(clearInterval); timers = [];
   timers.push(setInterval(() => { if(sessao) carregar(); }, 3000));                       // atualiza a tela
   timers.push(setInterval(() => { if(sessao && loja && loja.aberta) rpc('painel_sinal', {p_loja: LOJA}).catch(() => {}); }, 60000)); // sinal de vida
-  timers.push(setInterval(() => { if(sessao && ativos.some(p => p.status === 'novo' && !p.conta_id)) tocarPedido(); }, 7000));   // repete até tocar em Recebi (pedido lançado no PDV não toca: quem lançou já vê; falta de impressão tem alerta próprio)
+  timers.push(setInterval(() => { if(sessao && ativos.some(p => p.status === 'novo' && !p.conta_id)) tocarPedido(ativos.some(p => p.status === 'novo' && !p.conta_id && p.canal === 'ifood') ? 'ifood' : null); }, 7000));   // repete até tocar em Recebi (pedido lançado no PDV não toca: quem lançou já vê; falta de impressão tem alerta próprio)
   timers.push(setInterval(() => { if(sessao && ativos.some(semImpressao)) tocarAlerta(); }, 20000));              // aviso de impressão
   timers.push(setInterval(() => { if(sessao && atendimentos.some(c => !atendSilenciados.has(c.id))) tocarAtendimento(); }, INTERVALO_ATEND));   // bips ate alguem ver
 }
