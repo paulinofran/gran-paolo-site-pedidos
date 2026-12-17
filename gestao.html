@@ -196,7 +196,7 @@ function pnModal(n){ return n === 'Vem comer' ? 'Salão (vem comer)' : (n === 'D
 const CANAIS = ['Entrega','Retirada','Vem comer','Drive-thru','Balcão'];
 const DIAS = ['D','S','T','Q','Q','S','S'];
 const NOME_DIA = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
-const ABAS = [['painel','Painel'],['hoje','Hoje'],['cardapio','Cardápio'],['promos','Promoções'],['cupons','Cupons'],['taxas','Taxas'],['regras','Regras'],['horarios','Horários'],['clientes','CRM'],['marketing','Marketing'],['relatorios','Vendas'],['notas','Notas'],['robo','Robô'],['estoque','Estoque'],['caixa','Caixa'],['motor','Motor'],['fichas','Fichas'],['simulador','Simulador'],['contas','Contas']];
+const ABAS = [['painel','Painel'],['hoje','Hoje'],['pedidos','Pedidos'],['cardapio','Cardápio'],['promos','Promoções'],['cupons','Cupons'],['taxas','Taxas'],['regras','Regras'],['horarios','Horários'],['clientes','CRM'],['marketing','Marketing'],['relatorios','Vendas'],['notas','Notas'],['robo','Robô'],['estoque','Estoque'],['caixa','Caixa'],['motor','Motor'],['fichas','Fichas'],['simulador','Simulador'],['contas','Contas']];
 
 let sessao = null, aba = (location.hash === '#robo') ? 'robo' : (location.hash === '#hoje' ? 'hoje' : 'painel');
 let PAPEL = 'dono';   // 'leitor' = acesso so de leitura (Marketing): ve apenas os Relatorios
@@ -349,7 +349,7 @@ function desenhar(){
   if(PAPEL === 'leitor') aba = 'marketing';
   desenharAbas();
   const c = $('conteudo'); c.innerHTML = ''; c.className = '';
-  ({painel:telaPainel, hoje:telaHoje, cardapio:telaCardapio, promos:telaPromos, cupons:telaCupons, taxas:telaTaxas, regras:telaRegras, horarios:telaHorarios, clientes:telaClientes, relatorios:c=>telaRelatorios(c,'vendas'), marketing:c=>telaRelatorios(c,'marketing'), notas:telaNotas, robo:telaRobo, estoque:telaEstoque, caixa:telaCaixa, motor:telaMotor, fichas:telaFichas, simulador:telaSimulador, contas:telaContas})[aba](c);
+  ({painel:telaPainel, hoje:telaHoje, pedidos:telaPedidos, cardapio:telaCardapio, promos:telaPromos, cupons:telaCupons, taxas:telaTaxas, regras:telaRegras, horarios:telaHorarios, clientes:telaClientes, relatorios:c=>telaRelatorios(c,'vendas'), marketing:c=>telaRelatorios(c,'marketing'), notas:telaNotas, robo:telaRobo, estoque:telaEstoque, caixa:telaCaixa, motor:telaMotor, fichas:telaFichas, simulador:telaSimulador, contas:telaContas})[aba](c);
   if(aba === 'notas') setTimeout(atualizarAvisoNotas, 1500);   // acabou de reenviar/salvar algo: confere o aviso de novo
 }
 
@@ -3897,6 +3897,112 @@ async function montarPix(box){
 const ROT_NOTA = {aguardando:['am','Falta o pagamento'], dispensada:['az','Dispensada'], pendente:['az','Na fila'], enviando:['az','Enviando'], autorizada:['ok','Autorizada'], erro:['nao','Erro'], cancelada:['nao','Cancelada']};
 const BANDS = [['01','Visa'],['02','Master'],['06','Elo'],['07','Hiper'],['03','Amex'],['99','Outras']];
 let notasDados = null;
+
+/* ---------- Buscar pedidos (qualquer dia): por numero, nome, telefone, valor, data, canal e situacao ---------- */
+let pedBusca = {preset:'7', ini:'', fim:'', q:'', canal:'', status:''};
+async function telaPedidos(c){
+  const hojeStr = agoraLocal().data;
+  if(!pedBusca.ini){ const p = periodoDoPreset('7'); pedBusca.ini = p.ini; pedBusca.fim = p.fim; }
+  c.appendChild(el('h2', '', 'Buscar pedidos'));
+  c.appendChild(el('p', 'dica', 'Ache qualquer pedido de qualquer dia. Escreva o número do pedido, o nome, o telefone ou o valor (ex.: 6, maria, 8499, 99,66) ou deixe vazio para ver todos do período.'));
+  const box = el('div', 'cartao');
+  const q = el('input', 'busca'); q.type = 'search'; q.placeholder = '🔍 Número, nome, telefone ou valor'; q.value = pedBusca.q; q.autocomplete = 'off';
+  box.appendChild(q);
+  const lp = el('div', 'linha'); lp.style.margin = '8px 0';
+  const presets = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7', '7 dias'], ['30', '30 dias'], ['mes', 'Este mês']];
+  const bts = {};
+  const di = el('input'); di.type = 'date'; di.value = pedBusca.ini;
+  const df = el('input'); df.type = 'date'; df.value = pedBusca.fim;
+  const marcar = ()=>{ Object.keys(bts).forEach(k=>{ bts[k].className = 'btn peq ' + (pedBusca.preset === k ? 'verde' : 'cinza'); }); };
+  presets.forEach(([k, t])=>{
+    const b = el('button', 'btn peq cinza', t); bts[k] = b;
+    b.onclick = ()=>{
+      let p; if(k === 'ontem'){ const o = somaDias(hojeStr, -1); p = {ini:o, fim:o}; } else p = periodoDoPreset(k);
+      pedBusca.preset = k; pedBusca.ini = p.ini; pedBusca.fim = p.fim; di.value = p.ini; df.value = p.fim; marcar(); buscar();
+    };
+    lp.appendChild(b);
+  });
+  box.appendChild(lp); marcar();
+  const ld = el('div', 'linha'); ld.appendChild(campo('De', di)); ld.appendChild(campo('Até', df)); box.appendChild(ld);
+  const cs = el('select'); [['', 'Todos os canais'], ['site', 'Site (cliente)'], ['paolito', 'Paolito (robô)'], ['ifood', 'iFood'], ['mesa', 'Salão (mesas)'], ['pdv', 'Balcão (PDV)'], ['entrega', 'Entrega (PDV)']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; cs.appendChild(o); }); cs.value = pedBusca.canal;
+  const ss = el('select'); [['', 'Todas as situações'], ['concluido', 'Concluídos'], ['cancelado', 'Cancelados'], ['abertos', 'Em andamento']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; ss.appendChild(o); }); ss.value = pedBusca.status;
+  const lf = el('div', 'linha'); lf.appendChild(campo('Canal', cs)); lf.appendChild(campo('Situação', ss)); box.appendChild(lf);
+  const bb = el('button', 'btn verde', 'Buscar'); bb.style.marginTop = '6px'; box.appendChild(bb);
+  c.appendChild(box);
+  const res = el('div'); res.style.marginTop = '12px'; c.appendChild(res);
+
+  const limpo = (t)=>String(t || '').replace(/[,()*%\\"]/g, ' ').trim();
+  const buscar = ()=>tentar(async()=>{
+    pedBusca.q = q.value; pedBusca.canal = cs.value; pedBusca.status = ss.value;
+    if(di.value && df.value && (di.value !== pedBusca.ini || df.value !== pedBusca.fim)){ pedBusca.preset = ''; marcar(); }
+    pedBusca.ini = di.value || pedBusca.ini; pedBusca.fim = df.value || pedBusca.fim;
+    if(pedBusca.fim < pedBusca.ini) throw new Error('A data final é antes da inicial.');
+    res.innerHTML = ''; res.appendChild(el('div', 'vazio', 'Buscando...'));
+    const f = ['loja_id=eq.' + LOJA, 'criado_em=gte.' + pedBusca.ini + 'T00:00:00-03:00', 'criado_em=lt.' + somaDias(pedBusca.fim, 1) + 'T00:00:00-03:00'];
+    if(pedBusca.canal === 'site') f.push('canal=is.null');
+    else if(pedBusca.canal === 'paolito') f.push('obs=ilike.' + encodeURIComponent('*[Paolito]*'));
+    else if(pedBusca.canal === 'ifood') f.push('canal=eq.ifood');
+    else if(pedBusca.canal === 'mesa') f.push('canal=eq.Mesa');
+    else if(pedBusca.canal === 'pdv') f.push('canal=eq.PDV');
+    else if(pedBusca.canal === 'entrega') f.push('canal=eq.Entrega');
+    if(pedBusca.status === 'concluido') f.push('status=eq.concluido');
+    else if(pedBusca.status === 'cancelado') f.push('status=eq.cancelado');
+    else if(pedBusca.status === 'abertos') f.push('status=not.in.(concluido,cancelado)');
+    const t = limpo(pedBusca.q);
+    if(t){
+      const so = t.replace(/\s/g, '');
+      if(/^\d+$/.test(so)){
+        f.push('or=' + encodeURIComponent(so.length >= 3 ? `(numero.eq.${so},id.eq.${so},telefone.ilike.*${so}*)` : `(numero.eq.${so},id.eq.${so})`));
+      }else if(/^\d+[.,]\d{1,2}$/.test(so)){
+        const v = Number(so.replace(',', '.')); f.push('total=gte.' + (v - 0.005).toFixed(3)); f.push('total=lte.' + (v + 0.005).toFixed(3));
+      }else{
+        f.push('or=' + encodeURIComponent(`(nome.ilike.*${t}*,telefone.ilike.*${t}*,bairro.ilike.*${t}*)`));
+      }
+    }
+    const cols = 'id,numero,nome,telefone,modalidade,bairro,taxa_entrega,itens,total,pagamento,pagamento_final,bandeira,obs,endereco,canal,status,criado_em,conta_id';
+    const peds = await api(`/rest/v1/pedidos?select=${cols}&${f.join('&')}&order=criado_em.desc&limit=100`);
+    let notas = [];
+    if(peds.length){ try{ notas = await api(`/rest/v1/notas_fiscais?select=pedido_id,status,numero,serie,url_danfe,mensagem,ambiente&loja_id=eq.${LOJA}&pedido_id=in.(${peds.map(p=>p.id).join(',')})`); }catch(e){ notas = []; } }
+    res.innerHTML = '';
+    if(!peds.length){ res.appendChild(el('div', 'vazio', 'Nenhum pedido encontrado nesse período com essa busca.')); return; }
+    const soma = peds.filter(p=>p.status !== 'cancelado').reduce((a, p)=>a + Number(p.total || 0), 0);
+    res.appendChild(el('div', 'dica', peds.length + ' pedido(s)' + (peds.length === 100 ? ' (mostrando os 100 mais recentes: refine a busca)' : '') + ' · soma sem cancelados: ' + money(soma)));
+    const CAN = {ifood:'🛵 iFood', Mesa:'Salão (mesa)', PDV:'Balcão (PDV)', Entrega:'Entrega (PDV)'};
+    peds.forEach(p=>{
+      const card = el('div', 'cartao'); const tp = el('div', 'topo');
+      tp.appendChild(el('span', 'nome', 'Pedido #' + (p.numero || p.id) + ' · ' + money(p.total)));
+      const stc = p.status === 'concluido' ? 'ok' : p.status === 'cancelado' ? 'nao' : 'am';
+      tp.appendChild(el('span', 'chip ' + stc, p.status === 'concluido' ? 'Concluído' : p.status === 'cancelado' ? 'Cancelado' : (p.status || '—'))); card.appendChild(tp);
+      card.appendChild(el('div', 'dica', brDataHora(p.criado_em) + ' · ' + (String(p.obs || '').indexOf('[Paolito]') >= 0 ? 'Paolito (robô)' : (CAN[p.canal] || p.canal || 'Site')) + (p.modalidade ? ' · ' + p.modalidade : '') + ' · ' + (p.pagamento_final || p.pagamento || 'forma não informada')));
+      const nt = notas.find(x=>x.pedido_id === p.id);
+      const l1 = el('div', 'linha');
+      if(nt){ const rot = ROT_NOTA[nt.status] || ['am', nt.status]; l1.appendChild(el('span', 'chip ' + rot[0], 'Nota: ' + rot[1] + (nt.numero ? ' ' + nt.numero : ''))); if(nt.url_danfe){ const a = el('a', 'btn verde peq', 'Abrir nota'); a.href = nt.url_danfe; a.target = '_blank'; a.rel = 'noopener'; l1.appendChild(a); } }
+      else l1.appendChild(el('span', 'chip az', 'Sem nota'));
+      card.appendChild(l1);
+      if(nt && nt.mensagem && nt.status !== 'autorizada') card.appendChild(el('div', 'dica', nt.mensagem));
+      const det = el('details'); det.appendChild(el('summary', '', 'Ver itens e detalhes'));
+      const itens = Array.isArray(p.itens) ? p.itens : (()=>{ try{ return JSON.parse(p.itens || '[]'); }catch(e){ return []; } })();
+      const ul = el('div', 'dica'); ul.style.lineHeight = '1.5';
+      itens.forEach(i=>{ ul.appendChild(el('div', '', (i.qtd || 1) + 'x ' + (i.nome || 'item') + (i.tamanho ? ' (' + i.tamanho + ')' : '') + (i.precoUnit ? ' · ' + money(i.precoUnit) : ''))); });
+      det.appendChild(ul);
+      const linhas = [];
+      if(Number(p.taxa_entrega)) linhas.push('Taxa de entrega: ' + money(p.taxa_entrega));
+      if(p.nome) linhas.push('Cliente: ' + p.nome);
+      if(p.telefone) linhas.push('Telefone: ' + p.telefone);
+      if(p.bairro) linhas.push('Bairro: ' + p.bairro);
+      if(p.endereco) linhas.push('Endereço: ' + p.endereco);
+      if(p.pagamento) linhas.push('Pagamento informado: ' + p.pagamento + (p.pagamento_final ? ' → final: ' + p.pagamento_final + (p.bandeira ? ' (bandeira ' + p.bandeira + ')' : '') : ''));
+      if(p.conta_id) linhas.push('Lançado pelo PDV (conta ' + p.conta_id + ')');
+      if(p.obs) linhas.push('Obs: ' + p.obs);
+      linhas.push('Código interno: ' + p.id);
+      linhas.forEach(t=>{ const d = el('div', 'dica', t); d.style.marginTop = '2px'; det.appendChild(d); });
+      card.appendChild(det); res.appendChild(card);
+    });
+  });
+  bb.onclick = buscar; q.onkeydown = (e)=>{ if(e.key === 'Enter') buscar(); }; di.onchange = df.onchange = ()=>{ pedBusca.preset = ''; marcar(); };
+  buscar();
+}
+
 async function carregarNotas(){
   try{
     const f = 'loja_id=eq.' + LOJA;
@@ -3954,7 +4060,7 @@ async function telaNotas(c){
     const card = el('div', 'cartao'); card.dataset.nota = nt.id; const tp = el('div', 'topo');
     tp.appendChild(el('span', 'nome', 'Pedido #' + (ped.numero || nt.pedido_id) + (ped.total ? ' · ' + money(ped.total) : '')));
     const rot = ROT_NOTA[nt.status] || ['am', nt.status]; tp.appendChild(el('span', 'chip ' + rot[0], rot[1])); card.appendChild(tp);
-    card.appendChild(el('div', 'dica', (nt.ambiente === 'homologacao' ? 'TESTE · ' : '') + (nt.numero ? 'Nota ' + nt.numero + ' série ' + nt.serie + ' · ' : '') + hora(nt.criado_em)));
+    card.appendChild(el('div', 'dica', (nt.ambiente === 'homologacao' ? 'TESTE · ' : '') + (nt.numero ? 'Nota ' + nt.numero + ' série ' + nt.serie + ' · ' : '') + brDataHora(nt.criado_em)));
     if(nt.mensagem && nt.status !== 'autorizada') { const m = el('div', 'dica', nt.mensagem); if(nt.status === 'erro') m.style.color = 'var(--rd)'; card.appendChild(m); }
     const lin = el('div', 'linha');
     if(nt.url_danfe){ const a = el('a', 'btn verde peq', 'Abrir nota'); a.href = nt.url_danfe; a.target = '_blank'; a.rel = 'noopener'; lin.appendChild(a); }
