@@ -4101,22 +4101,34 @@ async function telaFaltas(c){
   let instalado = true; try{ await api('/rest/v1/faltas?select=id&limit=1'); }catch(e){ instalado = false; }
   if(aba !== 'faltas') return;
   if(!instalado){ c.innerHTML = ''; c.appendChild(el('div', 'vazio', 'As faltas ainda não foram instaladas no banco de dados (falta rodar a Parte FA no Supabase).')); return; }
-  const [pend, ins, feitas] = await Promise.all([
+  const [pend, ins, feitas, hist] = await Promise.all([
     carregarFaltas(),
     api(`/rest/v1/est_insumos?select=id,nome&loja_id=eq.${LOJA}&ativo=eq.true&order=nome.asc&limit=1000`).catch(()=>[]),
-    api(`/rest/v1/faltas?select=id,item,situacao,anotado_por,criado_em,resolvido_em,resolvido_por&loja_id=eq.${LOJA}&resolvido_em=not.is.null&order=resolvido_em.desc&limit=15`).catch(()=>[])]);
+    api(`/rest/v1/faltas?select=id,item,situacao,anotado_por,criado_em,resolvido_em,resolvido_por&loja_id=eq.${LOJA}&resolvido_em=not.is.null&order=resolvido_em.desc&limit=15`).catch(()=>[]),
+    api(`/rest/v1/faltas?select=item&loja_id=eq.${LOJA}&order=criado_em.desc&limit=300`).catch(()=>[])]);
   if(aba !== 'faltas') return;
   c.innerHTML = '';
   c.appendChild(el('h2', '', 'Faltas do dia'));
   c.appendChild(el('p', 'dica', 'Faltou ou está acabando algo? Anote aqui. A Fran recebe o aviso e a lista pode ser impressa no caixa ou enviada pelo WhatsApp.'));
 
   const box = el('div', 'cartao'); box.appendChild(el('div', 'nome', 'Anotar uma falta'));
-  const it = el('input'); it.setAttribute('list', 'listaInsumosFalta'); it.placeholder = 'O que faltou? (ex.: muçarela, caixa de pizza)'; it.autocomplete = 'off';
-  const dl = el('datalist'); dl.id = 'listaInsumosFalta'; (ins || []).forEach(i=>{ const o = el('option'); o.value = i.nome; dl.appendChild(o); });
+  // itens que a equipe já anotou antes (caneta, sacola...), do mais usado para o menos usado
+  const cont = {}, nomeDe = {}; (hist || []).forEach(h=>{ const k = normN(h.item); if(!k) return; cont[k] = (cont[k] || 0) + 1; nomeDe[k] = nomeDe[k] || h.item; });
+  const usados = Object.keys(cont).sort((a, b)=>cont[b] - cont[a]).map(k=>nomeDe[k]);
+  const it = el('input'); it.setAttribute('list', 'listaInsumosFalta'); it.placeholder = 'Escreva o que faltou (ex.: caneta, sacola, muçarela)'; it.autocomplete = 'off';
+  const dl = el('datalist'); dl.id = 'listaInsumosFalta'; usados.forEach(n=>{ const o = el('option'); o.value = n; dl.appendChild(o); });
   const sit = el('select'); [['acabou', '🔴 Acabou'], ['acabando', '🟡 Está acabando']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; sit.appendChild(o); });
   const ob = el('input'); ob.placeholder = 'Observação (opcional)';
   const quem = el('input'); quem.placeholder = 'Seu nome'; try{ quem.value = localStorage.getItem('gp_faltas_nome') || ''; }catch(e){}
-  box.appendChild(campo('Item', it)); box.appendChild(dl);
+  box.appendChild(campo('Item (pode escrever qualquer coisa)', it)); box.appendChild(dl);
+  if(usados.length){   // atalhos: toque para preencher
+    const at = el('div', 'linha'); at.style.cssText = 'flex-wrap:wrap;gap:6px;margin:4px 0 6px';
+    usados.slice(0, 10).forEach(n=>{ const b = el('button', 'btn cinza peq', n); b.type = 'button'; b.onclick = ()=>{ it.value = n; ob.focus(); }; at.appendChild(b); });
+    box.appendChild(at);
+  }
+  const bEst = el('button', 'btn cinza peq', '📦 Escolher da lista do estoque'); bEst.type = 'button'; bEst.style.marginBottom = '6px';
+  bEst.onclick = ()=>{ (ins || []).forEach(i=>{ if(!usados.some(u=>normN(u) === normN(i.nome))){ const o = el('option'); o.value = i.nome; dl.appendChild(o); } }); bEst.remove(); it.value = ''; it.focus(); aviso('Agora a lista do estoque aparece quando você clicar no campo ou digitar.'); };
+  box.appendChild(bEst);
   const l1 = el('div', 'linha'); l1.appendChild(campo('Situação', sit)); l1.appendChild(campo('Quem avisou', quem)); box.appendChild(l1);
   box.appendChild(campo('Observação', ob));
   const bt = el('button', 'btn verde', 'Anotar falta'); bt.style.marginTop = '8px';
