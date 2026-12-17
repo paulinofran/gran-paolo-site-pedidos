@@ -196,10 +196,13 @@ function pnModal(n){ return n === 'Vem comer' ? 'Salão (vem comer)' : (n === 'D
 const CANAIS = ['Entrega','Retirada','Vem comer','Drive-thru','Balcão'];
 const DIAS = ['D','S','T','Q','Q','S','S'];
 const NOME_DIA = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
-const ABAS = [['painel','Painel'],['hoje','Hoje'],['pedidos','Pedidos'],['cardapio','Cardápio'],['promos','Promoções'],['cupons','Cupons'],['taxas','Taxas'],['regras','Regras'],['horarios','Horários'],['clientes','CRM'],['marketing','Marketing'],['relatorios','Vendas'],['notas','Notas'],['robo','Robô'],['estoque','Estoque'],['caixa','Caixa'],['motor','Motor'],['fichas','Fichas'],['simulador','Simulador'],['contas','Contas']];
+const ABAS = [['painel','Painel'],['hoje','Hoje'],['pedidos','Pedidos'],['faltas','Faltas'],['cardapio','Cardápio'],['promos','Promoções'],['cupons','Cupons'],['taxas','Taxas'],['regras','Regras'],['horarios','Horários'],['clientes','CRM'],['marketing','Marketing'],['relatorios','Vendas'],['notas','Notas'],['robo','Robô'],['estoque','Estoque'],['caixa','Caixa'],['motor','Motor'],['fichas','Fichas'],['simulador','Simulador'],['contas','Contas']];
 
 let sessao = null, aba = (location.hash === '#robo') ? 'robo' : (location.hash === '#hoje' ? 'hoje' : 'painel');
 let PAPEL = 'dono';   // 'leitor' = acesso so de leitura (Marketing): ve apenas os Relatorios
+let EQUIPE = false; try{ EQUIPE = localStorage.getItem('gp_modo_equipe') === '1'; }catch(e){}   // MODO EQUIPE: este computador mostra so as abas da equipe (o PIN da Fran libera tudo)
+const ABAS_EQUIPE = ['hoje', 'pedidos', 'robo', 'faltas', 'cardapio', 'taxas', 'clientes'];
+let FALTAS_PEND = [], timerFaltas = null;
 let NOTAS_PROBLEMA = 0, timerAvisoNotas = null;   // notas com erro, paradas ou esperando pagamento (aviso no topo)
 let timerRobo = null;
 let D = {categorias:[], produtos:[], promocoes:[], bairros:[], regras:null, perfis:[]};
@@ -343,13 +346,15 @@ async function recarregar(){ await tentar(async()=>{ await carregarTudo(); desen
 /* ---------- abas ---------- */
 function desenharAbas(){
   const box = $('abas'); box.innerHTML = '';
-  ABAS.filter(([id])=>PAPEL !== 'leitor' || id === 'marketing').forEach(([id, rot])=>{ const b = el('button', id === aba ? 'ativa' : '', rot); b.dataset.aba = id; if(id === 'notas' && NOTAS_PROBLEMA > 0) b.appendChild(el('span', 'selo', String(NOTAS_PROBLEMA))); b.onclick = ()=>{ aba = id; desenhar(); window.scrollTo(0,0); }; box.appendChild(b); });
+  ABAS.filter(([id])=>(PAPEL !== 'leitor' || id === 'marketing') && (!EQUIPE || ABAS_EQUIPE.indexOf(id) >= 0)).forEach(([id, rot])=>{ const b = el('button', id === aba ? 'ativa' : '', rot); b.dataset.aba = id; if(id === 'notas' && NOTAS_PROBLEMA > 0) b.appendChild(el('span', 'selo', String(NOTAS_PROBLEMA))); if(id === 'faltas' && FALTAS_PEND.length > 0) b.appendChild(el('span', 'selo', String(FALTAS_PEND.length))); b.onclick = ()=>{ aba = id; desenhar(); window.scrollTo(0,0); }; box.appendChild(b); });
+  desenharBotaoModo();
 }
 function desenhar(){
   if(PAPEL === 'leitor') aba = 'marketing';
+  if(EQUIPE && ABAS_EQUIPE.indexOf(aba) < 0) aba = 'faltas';
   desenharAbas();
   const c = $('conteudo'); c.innerHTML = ''; c.className = '';
-  ({painel:telaPainel, hoje:telaHoje, pedidos:telaPedidos, cardapio:telaCardapio, promos:telaPromos, cupons:telaCupons, taxas:telaTaxas, regras:telaRegras, horarios:telaHorarios, clientes:telaClientes, relatorios:c=>telaRelatorios(c,'vendas'), marketing:c=>telaRelatorios(c,'marketing'), notas:telaNotas, robo:telaRobo, estoque:telaEstoque, caixa:telaCaixa, motor:telaMotor, fichas:telaFichas, simulador:telaSimulador, contas:telaContas})[aba](c);
+  ({painel:telaPainel, hoje:telaHoje, pedidos:telaPedidos, faltas:telaFaltas, cardapio:telaCardapio, promos:telaPromos, cupons:telaCupons, taxas:telaTaxas, regras:telaRegras, horarios:telaHorarios, clientes:telaClientes, relatorios:c=>telaRelatorios(c,'vendas'), marketing:c=>telaRelatorios(c,'marketing'), notas:telaNotas, robo:telaRobo, estoque:telaEstoque, caixa:telaCaixa, motor:telaMotor, fichas:telaFichas, simulador:telaSimulador, contas:telaContas})[aba](c);
   if(aba === 'notas') setTimeout(atualizarAvisoNotas, 1500);   // acabou de reenviar/salvar algo: confere o aviso de novo
 }
 
@@ -357,7 +362,7 @@ function desenhar(){
 // Vermelho: nota com ERRO ou parada na fila ha mais de 15 min (internet ou Focus fora do ar).
 // Amarelo: nota esperando a forma de pagamento ha mais de 30 min. Olha so os ultimos 7 dias.
 async function atualizarAvisoNotas(){
-  const box = $('avisoNotas'); if(!box || PAPEL === 'leitor') return;
+  const box = $('avisoNotas'); if(box) box.style.display = EQUIPE ? 'none' : ''; if(!box || PAPEL === 'leitor' || EQUIPE) return;
   let erros = 0, esperando = 0, paradas = 0, teste = false;
   try{
     const cfg = (await api(`/rest/v1/fiscal_config?loja_id=eq.${LOJA}&select=ativo,ambiente`) || [])[0];
@@ -603,11 +608,13 @@ function blocoGrupos(c, insTodos, recarregar){
   bar.appendChild(bN);
   const bL = el('button', 'btn peq cinza', '🛒 Lista de compra'); bL.onclick = ()=>tentar(async()=>{
     const L = await rpc('est_lista_compra', {p_loja:LOJA}) || [];
+    await carregarFaltas();
     area.innerHTML = ''; const f = el('div', 'cartao'); f.style.background = '#FFF8E6'; f.appendChild(el('div', 'nome', '🛒 Lista de compra'));
-    if(!L.length){ f.appendChild(el('div', 'dica', 'Nada no mínimo agora. (Só entram itens que têm estoque mínimo preenchido.)')); area.appendChild(f); return; }
+    if(!L.length && !FALTAS_PEND.length){ f.appendChild(el('div', 'dica', 'Nada no mínimo agora. (Só entram itens que têm estoque mínimo preenchido.)')); area.appendChild(f); return; }
     const hoje = new Date().toLocaleDateString('pt-BR'); let txt = '🛒 Lista de compra - Gran Paolo (' + hoje + ')\n', gr = '';
     L.forEach(x=>{ if(x.grupo !== gr){ gr = x.grupo; txt += '\n' + gr + ':\n'; } const it = {unidade:x.unidade, rotulo:x.rotulo};
       txt += '- ' + x.nome + ': comprar ' + (x.comprar > 0 ? estQtdTxt(x.comprar, it) : '(ver quanto)') + ' (tem ' + estQtdTxt(x.saldo, it) + ', mínimo ' + estQtdTxt(x.minimo, it) + ')\n'; });
+    if(FALTAS_PEND.length){ txt += '\nFaltas anotadas pela equipe:\n'; FALTAS_PEND.forEach(x=>{ txt += '- ' + x.item + ' (' + (x.situacao === 'acabou' ? 'acabou' : 'acabando') + ')\n'; }); }
     const ta = document.createElement('textarea'); ta.value = txt; ta.rows = Math.min(16, txt.split('\n').length + 1); ta.style.cssText = 'width:100%;max-width:520px;padding:8px'; f.appendChild(ta);
     const bc = el('button', 'btn peq verde', 'Copiar para colar no WhatsApp'); bc.style.marginTop = '8px'; bc.onclick = ()=>{ ta.select(); try{ document.execCommand('copy'); aviso('Copiado.'); }catch(e){} }; f.appendChild(bc); area.appendChild(f); }, null);
   bar.appendChild(bL); card.appendChild(bar); card.appendChild(area);
@@ -620,21 +627,21 @@ function blocoGrupos(c, insTodos, recarregar){
   lista.forEach(i=>{
     const sal = Number(i.saldo_central) || 0, mn = Number(i.minimo_central) || 0, zer = sal <= 0, bx = baixo(i);
     const l = el('div'); l.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px dashed var(--line)';
-    const nm = el('div', '', (zer && mn > 0 ? '🔴 ' : bx ? '🟡 ' : '🟢 ') + i.nome); nm.style.cssText = 'flex:1 1 180px;font-weight:700'; l.appendChild(nm);
+    const nm = el('div', '', (zer && mn > 0 ? '🔴 ' : bx ? '🟡 ' : '🟢 ') + i.nome + (faltouHoje(i) ? '  ⚠ faltou hoje' : '')); nm.style.cssText = 'flex:1 1 180px;font-weight:700'; l.appendChild(nm);
     const pro = Number(i.saldo_producao) || 0, rd = Number(i.rendimento_pct) || 100, mul = i.unidade === 'g' ? 1000 : 1, uni = i.unidade === 'g' ? '/kg' : '/' + (i.rotulo || 'un');
     const sd = el('div', 'dica', 'Central: ' + estQtdTxt(sal, i) + (pro !== 0 ? ' · Produção: ' + estQtdTxt(pro, i) : '') + (mn > 0 ? ' · mínimo ' + estQtdTxt(mn, i) : '') + ' · ' + grupoDe(i)
       + (Number(i.preco_compra) > 0 ? ' · pago ' + money(Number(i.preco_compra) * mul) + uni + (rd < 100 ? ' · rende ' + (Math.round(rd * 10) / 10).toLocaleString('pt-BR') + '% · custo real ' + money((Number(i.custo_por_g) || 0) * mul) + uni : '') : (Number(i.custo_por_g) > 0 ? ' · custo ' + money(Number(i.custo_por_g) * mul) + uni : '')));
     sd.style.cssText = 'flex:1 1 240px'; l.appendChild(sd);
     const mk = (rot, fn)=>{ const b = el('button', 'btn peq cinza', rot); b.onclick = fn; l.appendChild(b); };
     mk('➕ Entrada', ()=>formulario('Entrada de compra: ' + i.nome, [{id:'q', rot:'Quanto chegou? (em ' + un(i) + ')', num:true}, {id:'p', rot:'Quanto pagou nesta compra? (R$ total, opcional). Atualiza o preço pago e o custo real do item', num:true}],
-      async(v)=>{ await rpc('est_entrada', {p_loja:LOJA, p_insumo:i.id, p_qtd:qtd(v.q, i), p_preco_total:num(v.p) || 0, p_obs:null}); }, 'Somar ao estoque'));
+      async(v)=>{ await rpc('est_entrada', {p_loja:LOJA, p_insumo:i.id, p_qtd:qtd(v.q, i), p_preco_total:num(v.p) || 0, p_obs:null}); await resolverFaltasDoItem(i); }, 'Somar ao estoque'));
     mk('➖ Saída', ()=>formulario('Saída: ' + i.nome, [{id:'q', rot:'Quanto saiu? (em ' + un(i) + ')', num:true}, {id:'o', rot:'Motivo (opcional)', dica:'Ex.: uso da semana, estragou'}],
       async(v)=>{ await rpc('est_saida', {p_loja:LOJA, p_insumo:i.id, p_qtd:qtd(v.q, i), p_obs:v.o || null}); }, 'Tirar do estoque'));
     if(temBL) mk('🍕 Passar p/ produção', ()=>formulario('Passar para a produção: ' + i.nome, [{id:'r', rot:'Quanto você TIROU do estoque grande? (em ' + un(i) + ')', num:true}, {id:'f', rot:'Quanto ficou PRONTO para a linha? (em ' + un(i) + '). Se não tem perda, digite o mesmo número', num:true}],
       async(v)=>{ const r = qtd(v.r, i), f = qtd(v.f, i); if(f > r) throw new Error('O pronto não pode ser maior do que o que você tirou.');
         const x = await rpc('est_passar_producao', {p_loja:LOJA, p_insumo:i.id, p_retirado:r, p_pronto:f}); if(x && x.rendeu_pct != null) aviso('Rendeu ' + Math.round(x.rendeu_pct * 10) / 10 + '% (média ' + Math.round(x.rendimento_medio * 10) / 10 + '%).'); }, 'Passar para a produção'));
     mk('🔢 Contagem', ()=>formulario('Contagem: ' + i.nome, [{id:'q', rot:'Quanto você contou na prateleira agora? (em ' + un(i) + ')', num:true}],
-      async(v)=>{ await rpc('est_contagem', {p_loja:LOJA, p_insumo:i.id, p_contado:nenhum(v.q, i)}); }, 'Acertar o saldo'));
+      async(v)=>{ await rpc('est_contagem', {p_loja:LOJA, p_insumo:i.id, p_contado:nenhum(v.q, i)}); await resolverFaltasDoItem(i); }, 'Acertar o saldo'));
     mk('⚙️', ()=>formulario('Ajustar: ' + i.nome, [
       {id:'n', rot:'Nome do item (pode corrigir aqui)', valor:i.nome},
       {id:'g', rot:'Grupo', opcoes:EST_GRUPOS.map(g=>[g, g]), valor:grupoDe(i)},
@@ -691,6 +698,7 @@ async function telaEstoque(c){
     ]);
   }catch(e){ topo.innerHTML = ''; topo.appendChild(el('div', 'vazio', 'O estoque ainda não foi instalado no banco de dados (falta rodar a Parte J no Supabase).')); return; }
   if(aba !== 'estoque') return;
+  await carregarFaltas(); if(aba !== 'estoque') return;
   topo.remove();
   const porId = {}; ins.forEach(i=>{ porId[i.id] = i; });
   const recarregarEstoque = () => { if(aba === 'estoque') desenhar(); };
@@ -1595,7 +1603,7 @@ function cartaoProduto(p){
   card.appendChild(lin);
   const cmvLin = el('div', 'dica'); cmvLin.style.margin = '4px 0';
   p.produto_tamanhos.forEach(t=>{ const s = seloCmv(custoDe(p, t), t.preco); if(!s) return; cmvLin.appendChild(el('span', '', t.nome + ': ')); cmvLin.appendChild(s); cmvLin.appendChild(document.createTextNode('  ')); });
-  if(cmvLin.children.length) card.appendChild(cmvLin);
+  if(cmvLin.children.length && !EQUIPE) card.appendChild(cmvLin);
   const mais = el('details'); mais.appendChild(el('summary', '', 'Descrição, canais e pausa'));
   const desc = el('textarea'); desc.value = p.descricao || ''; mais.appendChild(campo('Ingredientes / descrição', desc));
   const cn = el('div', 'cheios'); cn.style.marginTop = '8px'; const marcas = CANAIS.map(x=>{ const m = marca(x, (p.canais||[]).indexOf(x) >= 0); cn.appendChild(m); return [x, m]; });
@@ -3068,9 +3076,11 @@ async function desenharCrm(box){
   sel.onchange = carregar; carregar();
 }
 function telaClientes(c){
-  const crm = el('div'); c.appendChild(crm); desenharCrm(crm);
-  const fidBox = el('div'); c.appendChild(fidBox); desenharFidelidade(fidBox, periodoDoPreset('mes'));
-  const avRetBox = el('div'); c.appendChild(avRetBox); desenharAvisosRetorno(avRetBox, periodoDoPreset('30'));
+  if(!EQUIPE){
+    const crm = el('div'); c.appendChild(crm); desenharCrm(crm);
+    const fidBox = el('div'); c.appendChild(fidBox); desenharFidelidade(fidBox, periodoDoPreset('mes'));
+    const avRetBox = el('div'); c.appendChild(avRetBox); desenharAvisosRetorno(avRetBox, periodoDoPreset('30'));
+  }
   c.appendChild(el('h2', '', 'Saldo de um cliente'));
   c.appendChild(el('p', 'dica', 'Veja o saldo de um cliente, o extrato e faça ajustes (cortesia, correção, saldo importado).'));
   const tel = el('input', 'busca'); tel.type = 'tel'; tel.placeholder = 'WhatsApp (84 99999-0000) ou o nome do cliente'; c.appendChild(tel);
@@ -3126,7 +3136,7 @@ function desenharCliente(res){
     await rpc('painel_ajustar_carteira', {p_loja:LOJA, p_telefone:tel, p_carteira:car.value, p_valor:n, p_motivo:mo.value.trim() || null});
     const s2 = await rpc('saldo_cliente', {p_loja:LOJA, p_telefone:tel}); const norm = tel.length >= 12 && tel.indexOf('55') === 0 ? tel.slice(2) : tel;
     const e2 = await api(`/rest/v1/carteira_mov?loja_id=eq.${LOJA}&telefone=eq.${norm}&order=criado_em.desc&limit=25`); clienteBusca = {tel, s:s2, ext:e2, dados:clienteBusca.dados}; desenharCliente(res); }, 'Ajuste aplicado');
-  aj.appendChild(bt); res.appendChild(aj);
+  aj.appendChild(bt); if(!EQUIPE) res.appendChild(aj);
   res.appendChild(el('h2', '', 'Extrato (últimos 25)'));
   if(!ext.length){ res.appendChild(el('div', 'vazio', 'Nenhuma movimentação.')); return; }
   const t = el('table', 'extrato'); const th = el('tr'); ['Data', 'Tipo', 'Valor', 'Detalhe'].forEach(x=>th.appendChild(el('th', '', x))); t.appendChild(th);
@@ -4003,6 +4013,147 @@ async function telaPedidos(c){
   buscar();
 }
 
+
+/* ---------- MODO EQUIPE + FALTAS DO DIA ---------- */
+function guardarEquipe(v){ EQUIPE = v; try{ localStorage.setItem('gp_modo_equipe', v ? '1' : '0'); }catch(e){} }
+function modalCampos(titulo, dica, rotulos, tipo){
+  return new Promise(res=>{
+    const ov = el('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    const cx = el('div', 'cartao'); cx.style.cssText = 'max-width:360px;width:100%;background:#fff';
+    cx.appendChild(el('div', 'nome', titulo)); if(dica) cx.appendChild(el('div', 'dica', dica));
+    const ins = rotulos.map(r=>{ const i = el('input'); i.type = tipo || 'password'; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.maxLength = 14; cx.appendChild(campo(r, i)); return i; });
+    const lin = el('div', 'linha'); lin.style.marginTop = '10px';
+    const ok = el('button', 'btn verde', 'OK'), no = el('button', 'btn cinza', 'Cancelar');
+    const fim = (v)=>{ ov.remove(); res(v); };
+    ok.onclick = ()=>fim(ins.map(i=>i.value.trim())); no.onclick = ()=>fim(null);
+    ins.forEach(i=>{ i.onkeydown = (e)=>{ if(e.key === 'Enter') ok.click(); if(e.key === 'Escape') no.click(); }; });
+    lin.appendChild(ok); lin.appendChild(no); cx.appendChild(lin); ov.appendChild(cx); document.body.appendChild(ov); ins[0].focus();
+  });
+}
+async function alternarModoEquipe(){
+  if(!EQUIPE){
+    let definido = false;
+    try{ definido = await rpc('gestao_pin_definido', {p_loja:LOJA}); }
+    catch(e){ aviso('O Modo equipe ainda não foi instalado no banco de dados (falta rodar a Parte FA no Supabase).', 'erro'); return; }
+    if(!definido){
+      const r = await modalCampos('Crie o seu PIN', 'De 4 a 8 números. Só você vai saber: é ele que libera as abas completas.', ['Novo PIN', 'Repita o PIN']);
+      if(!r) return; if(r[0] !== r[1]){ aviso('Os dois PINs não são iguais.', 'erro'); return; }
+      const ok = await tentar(async()=>{ await rpc('gestao_pin_definir', {p_loja:LOJA, p_pin:r[0]}); return true; }, 'PIN criado.');
+      if(!ok) return;
+    }
+    guardarEquipe(true); aba = 'faltas'; desenhar(); atualizarAvisoNotas(); aviso('Modo equipe ligado neste computador.');
+    return;
+  }
+  const r = await modalCampos('Sou a Fran', 'Digite o seu PIN para liberar todas as abas.', ['PIN']); if(!r) return;
+  let st = 'errado'; try{ st = await rpc('gestao_pin_conferir', {p_loja:LOJA, p_pin:r[0]}); }catch(e){}
+  if(st === 'ok'){ guardarEquipe(false); aviso('Tudo liberado.'); desenhar(); atualizarAvisoNotas(); }
+  else if(st === 'bloqueado') aviso('Muitas tentativas. Espere 10 minutos.', 'erro');
+  else aviso('PIN incorreto.', 'erro');
+}
+function desenharBotaoModo(){
+  let b = $('btnModoEquipe');
+  if(!b){ b = el('button', 'btn claro peq'); b.id = 'btnModoEquipe'; const sair_ = $('btnSair'); sair_.parentNode.insertBefore(b, sair_); b.onclick = alternarModoEquipe; }
+  b.textContent = EQUIPE ? '🔓 Sou a Fran' : '🔒 Modo equipe';
+  b.style.display = PAPEL === 'leitor' ? 'none' : '';
+}
+async function carregarFaltas(){
+  try{ FALTAS_PEND = await api(`/rest/v1/faltas?select=id,item,situacao,obs,anotado_por,insumo_id,criado_em&loja_id=eq.${LOJA}&resolvido_em=is.null&order=criado_em.asc&limit=300`) || []; }
+  catch(e){ FALTAS_PEND = []; }
+  return FALTAS_PEND;
+}
+const faltouHoje = (i) => FALTAS_PEND.some(f=>f.insumo_id === i.id || normN(f.item) === normN(i.nome));
+async function resolverFaltasDoItem(i){
+  try{
+    const ids = FALTAS_PEND.filter(f=>f.insumo_id === i.id || normN(f.item) === normN(i.nome)).map(f=>f.id);
+    if(!ids.length) return;
+    await api(`/rest/v1/faltas?id=in.(${ids.join(',')})`, {method:'PATCH', body:JSON.stringify({resolvido_em:new Date().toISOString(), resolvido_por:'estoque'})});
+    await carregarFaltas();
+  }catch(e){}
+}
+function textoFaltas(lista){
+  const hoje = new Date().toLocaleDateString('pt-BR', {timeZone:'America/Fortaleza'});
+  let t = '📋 FALTAS - Gran Paolo (' + hoje + ')\n\n';
+  lista.forEach(f=>{ t += (f.situacao === 'acabou' ? '🔴 ' : '🟡 ') + f.item + ' - ' + (f.situacao === 'acabou' ? 'ACABOU' : 'acabando') + (f.obs ? ' (' + f.obs + ')' : '') + (f.anotado_por ? ' · ' + f.anotado_por : '') + '\n'; });
+  return t;
+}
+function imprimirFaltas(lista){
+  const w = window.open('', '_blank', 'width=420,height=640');
+  if(!w){ aviso('O navegador bloqueou a janela de impressão. Permita as janelas pop-up deste site e tente de novo.', 'erro'); return; }
+  const esc = (t)=>String(t || '').replace(/[&<>"]/g, (ch)=>({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[ch]));
+  const hoje = new Date().toLocaleDateString('pt-BR', {timeZone:'America/Fortaleza'});
+  const linhas = lista.map(f=>'<div class="it"><b>☐ ' + esc(f.item) + '</b><span>' + (f.situacao === 'acabou' ? 'ACABOU' : 'acabando') + '</span>'
+    + (f.obs ? '<div class="o">' + esc(f.obs) + '</div>' : '') + '<div class="o">' + esc((f.anotado_por || '') + ' ' + hora(f.criado_em)) + '</div></div>').join('');
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Faltas</title><style>@page{size:80mm auto;margin:3mm}body{font-family:Arial,sans-serif;font-size:14px;width:72mm;margin:0}h1{font-size:17px;margin:0 0 6px}.it{border-bottom:1px dashed #000;padding:5px 0;overflow:hidden}.it span{float:right;font-weight:700}.o{font-size:12px}</style></head><body><h1>FALTAS - ' + hoje + '</h1>' + linhas + '<p style="font-size:12px">Total: ' + lista.length + ' item(ns)</p></body></html>');
+  w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} }, 300);
+}
+async function enviarFaltasWhats(lista){
+  let num = ''; try{ num = localStorage.getItem('gp_wa_fran') || ''; }catch(e){}
+  if(!num){
+    const r = await modalCampos('Seu WhatsApp', 'Com DDD, só números (ex.: 84999990000). Fica guardado neste computador.', ['WhatsApp'], 'tel'); if(!r) return;
+    num = r[0].replace(/\D/g, ''); if(num.length < 10){ aviso('Digite o número com DDD.', 'erro'); return; }
+    try{ localStorage.setItem('gp_wa_fran', num); }catch(e){}
+  }
+  const n = (num.length <= 11 ? '55' : '') + num;
+  window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(textoFaltas(lista)), '_blank', 'noopener');
+}
+async function telaFaltas(c){
+  c.appendChild(el('div', 'vazio', 'Carregando as faltas...'));
+  let instalado = true; try{ await api('/rest/v1/faltas?select=id&limit=1'); }catch(e){ instalado = false; }
+  if(aba !== 'faltas') return;
+  if(!instalado){ c.innerHTML = ''; c.appendChild(el('div', 'vazio', 'As faltas ainda não foram instaladas no banco de dados (falta rodar a Parte FA no Supabase).')); return; }
+  const [pend, ins, feitas] = await Promise.all([
+    carregarFaltas(),
+    api(`/rest/v1/est_insumos?select=id,nome&loja_id=eq.${LOJA}&ativo=eq.true&order=nome.asc&limit=1000`).catch(()=>[]),
+    api(`/rest/v1/faltas?select=id,item,situacao,anotado_por,criado_em,resolvido_em,resolvido_por&loja_id=eq.${LOJA}&resolvido_em=not.is.null&order=resolvido_em.desc&limit=15`).catch(()=>[])]);
+  if(aba !== 'faltas') return;
+  c.innerHTML = '';
+  c.appendChild(el('h2', '', 'Faltas do dia'));
+  c.appendChild(el('p', 'dica', 'Faltou ou está acabando algo? Anote aqui. A Fran recebe o aviso e a lista pode ser impressa no caixa ou enviada pelo WhatsApp.'));
+
+  const box = el('div', 'cartao'); box.appendChild(el('div', 'nome', 'Anotar uma falta'));
+  const it = el('input'); it.setAttribute('list', 'listaInsumosFalta'); it.placeholder = 'O que faltou? (ex.: muçarela, caixa de pizza)'; it.autocomplete = 'off';
+  const dl = el('datalist'); dl.id = 'listaInsumosFalta'; (ins || []).forEach(i=>{ const o = el('option'); o.value = i.nome; dl.appendChild(o); });
+  const sit = el('select'); [['acabou', '🔴 Acabou'], ['acabando', '🟡 Está acabando']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; sit.appendChild(o); });
+  const ob = el('input'); ob.placeholder = 'Observação (opcional)';
+  const quem = el('input'); quem.placeholder = 'Seu nome'; try{ quem.value = localStorage.getItem('gp_faltas_nome') || ''; }catch(e){}
+  box.appendChild(campo('Item', it)); box.appendChild(dl);
+  const l1 = el('div', 'linha'); l1.appendChild(campo('Situação', sit)); l1.appendChild(campo('Quem avisou', quem)); box.appendChild(l1);
+  box.appendChild(campo('Observação', ob));
+  const bt = el('button', 'btn verde', 'Anotar falta'); bt.style.marginTop = '8px';
+  bt.onclick = ()=>tentar(async()=>{
+    const nome = it.value.trim(); if(!nome) throw new Error('Escreva o que faltou.');
+    const achou = (ins || []).find(i=>normN(i.nome) === normN(nome));
+    try{ localStorage.setItem('gp_faltas_nome', quem.value.trim()); }catch(e){}
+    await inserir('faltas', {loja_id:LOJA, item:nome, situacao:sit.value, obs:ob.value.trim() || null, anotado_por:quem.value.trim() || null, insumo_id:achou ? achou.id : null});
+    await carregarFaltas(); desenhar();
+  }, 'Falta anotada');
+  box.appendChild(bt); c.appendChild(box);
+
+  c.appendChild(el('h2', '', 'Pendentes (' + pend.length + ')'));
+  if(!pend.length) c.appendChild(el('div', 'vazio', 'Nenhuma falta pendente. Tudo certo por enquanto.'));
+  else{
+    const lin = el('div', 'linha'); lin.style.marginBottom = '8px';
+    const bi = el('button', 'btn cinza', '🖨 Imprimir faltas'); bi.onclick = ()=>imprimirFaltas(pend);
+    const bw = el('button', 'btn verde', '📲 Enviar para o WhatsApp da Fran'); bw.onclick = ()=>enviarFaltasWhats(pend);
+    lin.appendChild(bi); lin.appendChild(bw); c.appendChild(lin);
+  }
+  pend.forEach(f=>{
+    const card = el('div', 'cartao'); const tp = el('div', 'topo');
+    tp.appendChild(el('span', 'nome', f.item)); tp.appendChild(el('span', 'chip ' + (f.situacao === 'acabou' ? 'nao' : 'am'), f.situacao === 'acabou' ? 'Acabou' : 'Acabando')); card.appendChild(tp);
+    card.appendChild(el('div', 'dica', (f.anotado_por ? f.anotado_por + ' · ' : '') + brDataHora(f.criado_em) + (f.obs ? ' · ' + f.obs : '')));
+    const lb = el('div', 'linha');
+    if(!EQUIPE){ const br = el('button', 'btn verde peq', '✔ Resolvido'); br.onclick = ()=>tentar(async()=>{ await atualizar('faltas', 'id=eq.' + f.id, {resolvido_em:new Date().toISOString(), resolvido_por:'dono'}); await carregarFaltas(); desenhar(); }, 'Falta resolvida'); lb.appendChild(br); }
+    const ba = el('button', 'btn cinza peq', 'Anotei errado'); ba.onclick = ()=>{ if(!confirm('Apagar esta falta da lista?')) return; tentar(async()=>{ await api('/rest/v1/faltas?id=eq.' + f.id, {method:'DELETE'}); await carregarFaltas(); desenhar(); }, 'Falta apagada'); };
+    lb.appendChild(ba); card.appendChild(lb); c.appendChild(card);
+  });
+  if(feitas && feitas.length){
+    const d = el('details'); d.appendChild(el('summary', '', 'Resolvidas recentemente (' + feitas.length + ')'));
+    feitas.forEach(f=>{ d.appendChild(el('div', 'dica', f.item + ' · ' + (f.resolvido_por === 'estoque' ? 'resolvida pelo estoque' : 'resolvida') + ' ' + brDataHora(f.resolvido_em))); });
+    c.appendChild(d);
+  }
+  if(!EQUIPE && pend.length) c.appendChild(el('p', 'dica', 'Dica: ao dar entrada ou fazer a contagem do item na aba Estoque, a falta dele é resolvida sozinha.'));
+}
+
 async function carregarNotas(){
   try{
     const f = 'loja_id=eq.' + LOJA;
@@ -4592,7 +4743,7 @@ async function telaRobo(c){
     if(!cfg.ativo && !confirm('Ligar o robô? Ele passa a responder os clientes e a mandar avisos dos pedidos pelo WhatsApp.')) return;
     tentar(async()=>{ await atualizar('bot_config', 'loja_id=eq.' + LOJA, {ativo:!cfg.ativo, atualizado_em:new Date().toISOString()}); desenhar(); }, cfg.ativo ? 'Robô desligado' : 'Robô ligado');
   };
-  st.appendChild(bt); c.appendChild(st);
+  if(!EQUIPE) st.appendChild(bt); c.appendChild(st);
 
   const boxAtend = el('div'); boxAtend.id = 'boxAtend'; c.appendChild(boxAtend); desenharAtend(boxAtend);
   clearInterval(timerRobo);
@@ -4601,6 +4752,7 @@ async function telaRobo(c){
     try{ await atualizarAtend(false); }catch(e){}
   }, 5000);
 
+  if(EQUIPE) return;   // a equipe so acompanha o atendimento (sem planilhas, avisos em massa nem textos do robo)
   desenharContatos(c);
 
   const avRoboBox = el('div'); c.appendChild(avRoboBox); desenharAvisosRetorno(avRoboBox, periodoDoPreset('30'));
@@ -4641,7 +4793,8 @@ async function iniciar(){
   try{ PAPEL = (await rpc('gestao_meu_papel', {p_loja:LOJA})) === 'leitor' ? 'leitor' : 'dono'; }catch(e){ PAPEL = 'dono'; }   // sem a Parte AG instalada, segue como antes
   if(PAPEL === 'leitor'){ aba = 'marketing'; await tentar(async()=>{ desenhar(); }); return; }   // leitor nao carrega cardapio, clientes etc.
   await tentar(async()=>{ await carregarTudo(); desenhar(); });
-  atualizarAvisoNotas(); clearInterval(timerAvisoNotas); timerAvisoNotas = setInterval(atualizarAvisoNotas, 120000);   // confere as notas a cada 2 min
+  atualizarAvisoNotas(); clearInterval(timerAvisoNotas); timerAvisoNotas = setInterval(atualizarAvisoNotas, 120000);
+  carregarFaltas().then(()=>desenharAbas()); clearInterval(timerFaltas); timerFaltas = setInterval(()=>{ if(sessao) carregarFaltas().then(()=>desenharAbas()); }, 60000);   // bolinha vermelha da aba Faltas   // confere as notas a cada 2 min
 }
 $('formLogin').addEventListener('submit', async (e)=>{
   e.preventDefault(); $('erroLogin').textContent = '';
