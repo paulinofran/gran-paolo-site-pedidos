@@ -4044,7 +4044,7 @@ async function alternarModoEquipe(){
     guardarEquipe(true); aba = 'faltas'; desenhar(); atualizarAvisoNotas(); aviso('Modo equipe ligado neste computador.');
     return;
   }
-  const r = await modalCampos('Sou a Fran', 'Digite o seu PIN para liberar todas as abas.', ['PIN']); if(!r) return;
+  const r = await modalCampos('Fran adm', 'Digite o seu PIN para liberar todas as abas.', ['PIN']); if(!r) return;
   let st = 'errado'; try{ st = await rpc('gestao_pin_conferir', {p_loja:LOJA, p_pin:r[0]}); }catch(e){}
   if(st === 'ok'){ guardarEquipe(false); aviso('Tudo liberado.'); desenhar(); atualizarAvisoNotas(); }
   else if(st === 'bloqueado') aviso('Muitas tentativas. Espere 10 minutos.', 'erro');
@@ -4053,7 +4053,7 @@ async function alternarModoEquipe(){
 function desenharBotaoModo(){
   let b = $('btnModoEquipe');
   if(!b){ b = el('button', 'btn claro peq'); b.id = 'btnModoEquipe'; const sair_ = $('btnSair'); sair_.parentNode.insertBefore(b, sair_); b.onclick = alternarModoEquipe; }
-  b.textContent = EQUIPE ? '🔓 Sou a Fran' : '🔒 Modo equipe';
+  b.textContent = EQUIPE ? '🔓 Fran adm' : '🔒 Modo equipe';
   b.style.display = PAPEL === 'leitor' ? 'none' : '';
 }
 async function carregarFaltas(){
@@ -4089,7 +4089,7 @@ function imprimirFaltas(lista){
 async function enviarFaltasWhats(lista){
   let num = ''; try{ num = localStorage.getItem('gp_wa_fran') || ''; }catch(e){}
   if(!num){
-    const r = await modalCampos('Seu WhatsApp', 'Com DDD, só números (ex.: 84999990000). Fica guardado neste computador.', ['WhatsApp'], 'tel'); if(!r) return;
+    const r = await modalCampos('WhatsApp do Fran', 'Com DDD, só números (ex.: 84999990000). Fica guardado neste computador.', ['WhatsApp'], 'tel'); if(!r) return;
     num = r[0].replace(/\D/g, ''); if(num.length < 10){ aviso('Digite o número com DDD.', 'erro'); return; }
     try{ localStorage.setItem('gp_wa_fran', num); }catch(e){}
   }
@@ -4109,7 +4109,7 @@ async function telaFaltas(c){
   if(aba !== 'faltas') return;
   c.innerHTML = '';
   c.appendChild(el('h2', '', 'Faltas do dia'));
-  c.appendChild(el('p', 'dica', 'Faltou ou está acabando algo? Anote aqui. A Fran recebe o aviso e a lista pode ser impressa no caixa ou enviada pelo WhatsApp.'));
+  c.appendChild(el('p', 'dica', 'Faltou ou está acabando algo? Anote aqui. O Fran recebe o aviso e a lista pode ser impressa no caixa ou enviada pelo WhatsApp.'));
 
   const box = el('div', 'cartao'); box.appendChild(el('div', 'nome', 'Anotar uma falta'));
   // itens que a equipe já anotou antes (caneta, sacola...), do mais usado para o menos usado
@@ -4146,7 +4146,7 @@ async function telaFaltas(c){
   else{
     const lin = el('div', 'linha'); lin.style.marginBottom = '8px';
     const bi = el('button', 'btn cinza', '🖨 Imprimir faltas'); bi.onclick = ()=>imprimirFaltas(pend);
-    const bw = el('button', 'btn verde', '📲 Enviar para o WhatsApp da Fran'); bw.onclick = ()=>enviarFaltasWhats(pend);
+    const bw = el('button', 'btn verde', '📲 Enviar para o WhatsApp do Fran'); bw.onclick = ()=>enviarFaltasWhats(pend);
     lin.appendChild(bi); lin.appendChild(bw); c.appendChild(lin);
   }
   pend.forEach(f=>{
