@@ -346,7 +346,7 @@ async function recarregar(){ await tentar(async()=>{ await carregarTudo(); desen
 /* ---------- abas ---------- */
 function desenharAbas(){
   const box = $('abas'); box.innerHTML = '';
-  ABAS.filter(([id])=>(PAPEL !== 'leitor' || id === 'marketing') && (!EQUIPE || ABAS_EQUIPE.indexOf(id) >= 0)).forEach(([id, rot])=>{ const b = el('button', id === aba ? 'ativa' : '', rot); b.dataset.aba = id; if(id === 'notas' && NOTAS_PROBLEMA > 0) b.appendChild(el('span', 'selo', String(NOTAS_PROBLEMA))); if(id === 'faltas' && FALTAS_PEND.length > 0) b.appendChild(el('span', 'selo', String(FALTAS_PEND.length))); b.onclick = ()=>{ aba = id; desenhar(); window.scrollTo(0,0); }; box.appendChild(b); });
+  ABAS.filter(([id])=>(PAPEL !== 'leitor' || id === 'marketing') && (!EQUIPE || ABAS_EQUIPE.indexOf(id) >= 0)).forEach(([id, rot])=>{ const b = el('button', id === aba ? 'ativa' : '', rot); b.dataset.aba = id; if(id === 'notas' && NOTAS_PROBLEMA > 0) b.appendChild(el('span', 'selo', String(NOTAS_PROBLEMA))); if(id === 'faltas' && FALTAS_PEND.length > 0) b.appendChild(el('span', 'selo', String(new Set(FALTAS_PEND.map(x=>normN(x.item))).size))); b.onclick = ()=>{ aba = id; desenhar(); window.scrollTo(0,0); }; box.appendChild(b); });
   desenharBotaoModo();
 }
 function desenhar(){
@@ -4123,10 +4123,18 @@ async function telaFaltas(c){
   const sit = el('select'); [['acabou', '🔴 Acabou'], ['acabando', '🟡 Está acabando']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; sit.appendChild(o); });
   const ob = el('input'); ob.placeholder = 'Observação (opcional)';
   const quem = el('input'); quem.placeholder = 'Seu nome'; try{ quem.value = localStorage.getItem('gp_faltas_nome') || ''; }catch(e){}
+  const adicionar = (nomes)=>tentar(async()=>{
+    try{ localStorage.setItem('gp_faltas_nome', quem.value.trim()); }catch(e){}
+    for(const nome of nomes){   // "caneta, ovos, azeite" vira 3 faltas, uma embaixo da outra
+      const achou = (ins || []).find(i=>normN(i.nome) === normN(nome));
+      await inserir('faltas', {loja_id:LOJA, item:nome, situacao:sit.value, obs:ob.value.trim() || null, anotado_por:quem.value.trim() || null, insumo_id:achou ? achou.id : null});
+    }
+    await carregarFaltas(); desenhar();
+  }, 'Falta anotada');
   box.appendChild(campo('Item (pode escrever qualquer coisa)', it)); box.appendChild(dl);
   if(usados.length){   // atalhos: toque para preencher
     const at = el('div', 'linha'); at.style.cssText = 'flex-wrap:wrap;gap:6px;margin:4px 0 6px';
-    usados.slice(0, 10).forEach(n=>{ const b = el('button', 'btn cinza peq', n); b.type = 'button'; b.onclick = ()=>{ it.value = n; ob.focus(); }; at.appendChild(b); });
+    usados.slice(0, 10).forEach(n=>{ const b = el('button', 'btn cinza peq', n); b.type = 'button'; b.onclick = ()=>{ if(!quem.value.trim()){ aviso('Escreva o seu nome em "Quem avisou" e toque de novo.', 'erro'); quem.focus(); return; } adicionar([n]); }; at.appendChild(b); });
     box.appendChild(at);
   }
   const bEst = el('button', 'btn cinza peq', '📦 Escolher da lista do estoque'); bEst.type = 'button'; bEst.style.marginBottom = '6px';
@@ -4135,40 +4143,45 @@ async function telaFaltas(c){
   const l1 = el('div', 'linha'); l1.appendChild(campo('Situação', sit)); l1.appendChild(campo('Quem avisou', quem)); box.appendChild(l1);
   box.appendChild(campo('Observação', ob));
   const bt = el('button', 'btn verde', 'Anotar falta'); bt.style.marginTop = '8px';
-  bt.onclick = ()=>tentar(async()=>{
-    const nomes = it.value.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean); if(!nomes.length) throw new Error('Escreva o que faltou.');
-    try{ localStorage.setItem('gp_faltas_nome', quem.value.trim()); }catch(e){}
-    for(const nome of nomes){   // "caneta, ovos, azeite" vira 3 faltas, uma embaixo da outra
-      const achou = (ins || []).find(i=>normN(i.nome) === normN(nome));
-      await inserir('faltas', {loja_id:LOJA, item:nome, situacao:sit.value, obs:ob.value.trim() || null, anotado_por:quem.value.trim() || null, insumo_id:achou ? achou.id : null});
-    }
-    await carregarFaltas(); desenhar();
-  }, 'Falta anotada');
+  bt.onclick = ()=>{ const nomes = it.value.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean); if(!nomes.length){ aviso('Escreva o que faltou.', 'erro'); return; } adicionar(nomes); };
   box.appendChild(bt); c.appendChild(box);
 
-  c.appendChild(el('h2', '', 'Pendentes (' + pend.length + ')'));
-  if(!pend.length) c.appendChild(el('div', 'vazio', 'Nenhuma falta pendente. Tudo certo por enquanto.'));
+  // junta o mesmo item anotado por pessoas diferentes numa linha só
+  const grupos = []; const mapa = {};
+  pend.forEach(f=>{ const k = normN(f.item); if(!mapa[k]){ mapa[k] = {item:f.item, ids:[], quem:[], obs:[], situacao:'acabando', desde:f.criado_em}; grupos.push(mapa[k]); }
+    const g = mapa[k]; g.ids.push(f.id); if(f.situacao === 'acabou') g.situacao = 'acabou';
+    if(f.anotado_por && g.quem.indexOf(f.anotado_por) < 0) g.quem.push(f.anotado_por);
+    if(f.obs && g.obs.indexOf(f.obs) < 0) g.obs.push(f.obs);
+    if(new Date(f.criado_em) < new Date(g.desde)) g.desde = f.criado_em; });
+  grupos.sort((a, b)=>(a.situacao === b.situacao ? new Date(a.desde) - new Date(b.desde) : (a.situacao === 'acabou' ? -1 : 1)));
+  const listaImp = grupos.map(g=>({item:g.item, situacao:g.situacao, obs:g.obs.join(' / ') || null, anotado_por:g.quem.join(', ') || null, criado_em:g.desde}));
+  const dias = (iso)=>{ const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000); return d <= 0 ? 'hoje' : d === 1 ? 'há 1 dia' : 'há ' + d + ' dias'; };
+
+  c.appendChild(el('h2', '', 'Falta comprar (' + grupos.length + ')'));
+  if(!grupos.length) c.appendChild(el('div', 'vazio', 'Nada para comprar. Tudo certo por enquanto.'));
   else{
     const lin = el('div', 'linha'); lin.style.marginBottom = '8px';
-    const bi = el('button', 'btn cinza', '🖨 Imprimir faltas'); bi.onclick = ()=>imprimirFaltas(pend);
-    const bw = el('button', 'btn verde', '📋 Copiar para colar no WhatsApp'); bw.onclick = ()=>enviarFaltasWhats(pend);
+    const bi = el('button', 'btn cinza', '🖨 Imprimir lista de compra'); bi.onclick = ()=>imprimirFaltas(listaImp);
+    const bw = el('button', 'btn verde', '📋 Copiar para colar no WhatsApp'); bw.onclick = ()=>enviarFaltasWhats(listaImp);
     lin.appendChild(bi); lin.appendChild(bw); c.appendChild(lin);
   }
-  pend.forEach(f=>{
+  grupos.forEach(g=>{
     const card = el('div', 'cartao'); const tp = el('div', 'topo');
-    tp.appendChild(el('span', 'nome', f.item)); tp.appendChild(el('span', 'chip ' + (f.situacao === 'acabou' ? 'nao' : 'am'), f.situacao === 'acabou' ? 'Acabou' : 'Acabando')); card.appendChild(tp);
-    card.appendChild(el('div', 'dica', (f.anotado_por ? f.anotado_por + ' · ' : '') + brDataHora(f.criado_em) + (f.obs ? ' · ' + f.obs : '')));
+    tp.appendChild(el('span', 'nome', g.item)); tp.appendChild(el('span', 'chip ' + (g.situacao === 'acabou' ? 'nao' : 'am'), g.situacao === 'acabou' ? 'Acabou' : 'Acabando')); card.appendChild(tp);
+    card.appendChild(el('div', 'dica', dias(g.desde) + (g.quem.length ? ' · avisou ' + g.quem.join(', ') : '') + (g.ids.length > 1 ? ' (' + g.ids.length + ' avisos)' : '') + (g.obs.length ? ' · ' + g.obs.join(' / ') : '')));
     const lb = el('div', 'linha');
-    if(!EQUIPE){ const br = el('button', 'btn verde peq', '✔ Resolvido'); br.onclick = ()=>tentar(async()=>{ await atualizar('faltas', 'id=eq.' + f.id, {resolvido_em:new Date().toISOString(), resolvido_por:'dono'}); await carregarFaltas(); desenhar(); }, 'Falta resolvida'); lb.appendChild(br); }
-    const ba = el('button', 'btn cinza peq', 'Anotei errado'); ba.onclick = ()=>{ if(!confirm('Apagar esta falta da lista?')) return; tentar(async()=>{ await api('/rest/v1/faltas?id=eq.' + f.id, {method:'DELETE'}); await carregarFaltas(); desenhar(); }, 'Falta apagada'); };
+    const br = el('button', 'btn verde peq', '✔ Comprei'); br.onclick = ()=>tentar(async()=>{ await api('/rest/v1/faltas?id=in.(' + g.ids.join(',') + ')', {method:'PATCH', body:JSON.stringify({resolvido_em:new Date().toISOString(), resolvido_por:'comprado'})}); await carregarFaltas(); desenhar(); }, 'Marcado como comprado'); lb.appendChild(br);
+    const ba = el('button', 'btn cinza peq', 'Anotei errado'); ba.onclick = ()=>{ if(!confirm('Apagar "' + g.item + '" da lista?')) return; tentar(async()=>{ await api('/rest/v1/faltas?id=in.(' + g.ids.join(',') + ')', {method:'DELETE'}); await carregarFaltas(); desenhar(); }, 'Apagado'); };
     lb.appendChild(ba); card.appendChild(lb); c.appendChild(card);
   });
   if(feitas && feitas.length){
-    const d = el('details'); d.appendChild(el('summary', '', 'Resolvidas recentemente (' + feitas.length + ')'));
-    feitas.forEach(f=>{ d.appendChild(el('div', 'dica', f.item + ' · ' + (f.resolvido_por === 'estoque' ? 'resolvida pelo estoque' : 'resolvida') + ' ' + brDataHora(f.resolvido_em))); });
+    const d = el('details'); d.appendChild(el('summary', '', 'Comprados recentemente (' + feitas.length + ')'));
+    feitas.forEach(f=>{ const l = el('div', 'dica'); l.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center';
+      l.appendChild(el('span', '', f.item + ' · ' + (f.resolvido_por === 'estoque' ? 'resolvido pelo estoque' : 'comprado') + ' ' + brDataHora(f.resolvido_em)));
+      const u = el('button', 'btn cinza peq', '↩ Desfazer'); u.onclick = ()=>tentar(async()=>{ await api('/rest/v1/faltas?id=eq.' + f.id, {method:'PATCH', body:JSON.stringify({resolvido_em:null, resolvido_por:null})}); await carregarFaltas(); desenhar(); }, 'Voltou para a lista'); l.appendChild(u); d.appendChild(l); });
     c.appendChild(d);
   }
-  if(!EQUIPE && pend.length) c.appendChild(el('p', 'dica', 'Dica: ao dar entrada ou fazer a contagem do item na aba Estoque, a falta dele é resolvida sozinha.'));
+  if(!EQUIPE && grupos.length) c.appendChild(el('p', 'dica', 'Dica: ao dar entrada ou fazer a contagem do item na aba Estoque, a falta dele também é resolvida sozinha.'));
 }
 
 async function carregarNotas(){
