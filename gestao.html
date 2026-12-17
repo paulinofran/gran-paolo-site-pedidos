@@ -392,7 +392,7 @@ async function atualizarAvisoNotas(){
   if(antes !== NOTAS_PROBLEMA) desenharAbas();
 }
 function campo(rotulo, input){ const w = el('label', 'campo'); w.appendChild(el('span', '', rotulo)); w.appendChild(input); return w; }
-function inputNum(v, passo){ const i = el('input', 'num'); i.type = 'text'; i.inputMode = (passo === '1') ? 'numeric' : 'decimal'; i.autocomplete = 'off'; i.value = v === null || v === undefined ? '' : String(v).replace('.', ','); return i; }
+function inputNum(v, passo){ const i = el('input', 'num'); if(EQUIPE && (aba === 'cardapio' || aba === 'taxas')) i.disabled = true; i.type = 'text'; i.inputMode = (passo === '1') ? 'numeric' : 'decimal'; i.autocomplete = 'off'; i.value = v === null || v === undefined ? '' : String(v).replace('.', ','); return i; }
 function marca(rotulo, marcado){ const l = el('label', 'marca'); const i = el('input'); i.type = 'checkbox'; i.checked = !!marcado; l.appendChild(i); l.appendChild(el('span', '', rotulo)); l.input = i; return l; }
 function catNome(p){ const c = D.categorias.find(x=>x.id === p.categoria_id); return c ? c.nome : ''; }
 const nomeProd = (p) => (D.categorias.find(c=>c.id===p.categoria_id)||{}).tipo === 'pizza' ? 'Pizza ' + p.nome : p.nome;
@@ -3998,12 +3998,12 @@ async function telaPedidos(c){
       const linhas = [];
       if(Number(p.taxa_entrega)) linhas.push('Taxa de entrega: ' + money(p.taxa_entrega));
       if(p.nome) linhas.push('Cliente: ' + p.nome);
-      if(p.telefone) linhas.push('Telefone: ' + p.telefone);
+      if(p.telefone && !EQUIPE) linhas.push('Telefone: ' + p.telefone);
       if(p.bairro) linhas.push('Bairro: ' + p.bairro);
       if(p.endereco) linhas.push('Endereço: ' + p.endereco);
       if(p.pagamento) linhas.push('Pagamento informado: ' + p.pagamento + (p.pagamento_final ? ' → final: ' + p.pagamento_final + (p.bandeira ? ' (bandeira ' + p.bandeira + ')' : '') : ''));
       if(p.conta_id) linhas.push('Lançado pelo PDV (conta ' + p.conta_id + ')');
-      if(p.obs) linhas.push('Obs: ' + p.obs);
+      if(p.obs) linhas.push('Obs: ' + (EQUIPE ? String(p.obs).replace(/\+?\d[\d\s().-]{8,}\d/g, '(número oculto)') : p.obs));
       linhas.push('Código interno: ' + p.id);
       linhas.forEach(t=>{ const d = el('div', 'dica', t); d.style.marginTop = '2px'; det.appendChild(d); });
       card.appendChild(det); res.appendChild(card);
