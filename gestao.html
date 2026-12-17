@@ -4081,20 +4081,21 @@ function imprimirFaltas(lista){
   if(!w){ aviso('O navegador bloqueou a janela de impressão. Permita as janelas pop-up deste site e tente de novo.', 'erro'); return; }
   const esc = (t)=>String(t || '').replace(/[&<>"]/g, (ch)=>({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[ch]));
   const hoje = new Date().toLocaleDateString('pt-BR', {timeZone:'America/Fortaleza'});
-  const linhas = lista.map(f=>'<div class="it"><b>☐ ' + esc(f.item) + '</b><span>' + (f.situacao === 'acabou' ? 'ACABOU' : 'acabando') + '</span>'
-    + (f.obs ? '<div class="o">' + esc(f.obs) + '</div>' : '') + '<div class="o">' + esc((f.anotado_por || '') + ' ' + hora(f.criado_em)) + '</div></div>').join('');
-  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Faltas</title><style>@page{size:80mm auto;margin:3mm}body{font-family:Arial,sans-serif;font-size:14px;width:72mm;margin:0}h1{font-size:17px;margin:0 0 6px}.it{border-bottom:1px dashed #000;padding:5px 0;overflow:hidden}.it span{float:right;font-weight:700}.o{font-size:12px}</style></head><body><h1>FALTAS - ' + hoje + '</h1>' + linhas + '<p style="font-size:12px">Total: ' + lista.length + ' item(ns)</p></body></html>');
+  const linhas = lista.map(f=>'<div class="it"><b>☐ ' + esc(f.item) + '</b>'
+    + '<div class="o"><u>' + (f.situacao === 'acabou' ? 'ACABOU' : 'acabando') + '</u>' + (f.obs ? ' · ' + esc(f.obs) : '') + (f.anotado_por ? ' · ' + esc(f.anotado_por) : '') + '</div></div>').join('');
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Faltas</title><style>@page{size:80mm auto;margin:3mm}body{font-family:Arial,sans-serif;font-size:14px;width:72mm;margin:0}h1{font-size:17px;margin:0 0 6px}.it{border-bottom:1px dashed #000;padding:6px 0}.it b{font-size:17px}.o{font-size:12px;margin:2px 0 0 22px}</style></head><body><h1>FALTAS - ' + hoje + '</h1>' + linhas + '<p style="font-size:12px">Total: ' + lista.length + ' item(ns)</p></body></html>');
   w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} }, 300);
 }
 async function enviarFaltasWhats(lista){
-  let num = ''; try{ num = localStorage.getItem('gp_wa_fran') || ''; }catch(e){}
-  if(!num){
-    const r = await modalCampos('WhatsApp do Fran', 'Com DDD, só números (ex.: 84999990000). Fica guardado neste computador.', ['WhatsApp'], 'tel'); if(!r) return;
-    num = r[0].replace(/\D/g, ''); if(num.length < 10){ aviso('Digite o número com DDD.', 'erro'); return; }
-    try{ localStorage.setItem('gp_wa_fran', num); }catch(e){}
+  // NAO abre o WhatsApp sozinho (isso chamava o aplicativo do Windows pedindo QR code): copia o texto, e voce cola onde quiser
+  const txt = textoFaltas(lista);
+  try{ await navigator.clipboard.writeText(txt); aviso('Lista copiada! Agora é só colar (Ctrl+V) na conversa do WhatsApp.', 'ok'); }
+  catch(e){
+    const ov = el('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    const cx = el('div', 'cartao'); cx.style.cssText = 'max-width:420px;width:100%;background:#fff';
+    cx.appendChild(el('div', 'nome', 'Copie a lista')); const ta = document.createElement('textarea'); ta.value = txt; ta.rows = 10; ta.style.width = '100%'; cx.appendChild(ta);
+    const f = el('button', 'btn cinza', 'Fechar'); f.onclick = ()=>ov.remove(); cx.appendChild(f); ov.appendChild(cx); document.body.appendChild(ov); ta.select();
   }
-  const n = (num.length <= 11 ? '55' : '') + num;
-  window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(textoFaltas(lista)), '_blank', 'noopener');
 }
 async function telaFaltas(c){
   c.appendChild(el('div', 'vazio', 'Carregando as faltas...'));
@@ -4115,7 +4116,7 @@ async function telaFaltas(c){
   // itens que a equipe já anotou antes (caneta, sacola...), do mais usado para o menos usado
   const cont = {}, nomeDe = {}; (hist || []).forEach(h=>{ const k = normN(h.item); if(!k) return; cont[k] = (cont[k] || 0) + 1; nomeDe[k] = nomeDe[k] || h.item; });
   const usados = Object.keys(cont).sort((a, b)=>cont[b] - cont[a]).map(k=>nomeDe[k]);
-  const it = el('input'); it.setAttribute('list', 'listaInsumosFalta'); it.placeholder = 'Escreva o que faltou (ex.: caneta, sacola, muçarela)'; it.autocomplete = 'off';
+  const it = el('input'); it.setAttribute('list', 'listaInsumosFalta'); it.placeholder = 'Escreva o que faltou. Vários? Separe com vírgula (ex.: caneta, sacola, muçarela)'; it.autocomplete = 'off';
   const dl = el('datalist'); dl.id = 'listaInsumosFalta'; usados.forEach(n=>{ const o = el('option'); o.value = n; dl.appendChild(o); });
   const sit = el('select'); [['acabou', '🔴 Acabou'], ['acabando', '🟡 Está acabando']].forEach(([v, t])=>{ const o = el('option', '', t); o.value = v; sit.appendChild(o); });
   const ob = el('input'); ob.placeholder = 'Observação (opcional)';
@@ -4133,10 +4134,12 @@ async function telaFaltas(c){
   box.appendChild(campo('Observação', ob));
   const bt = el('button', 'btn verde', 'Anotar falta'); bt.style.marginTop = '8px';
   bt.onclick = ()=>tentar(async()=>{
-    const nome = it.value.trim(); if(!nome) throw new Error('Escreva o que faltou.');
-    const achou = (ins || []).find(i=>normN(i.nome) === normN(nome));
+    const nomes = it.value.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean); if(!nomes.length) throw new Error('Escreva o que faltou.');
     try{ localStorage.setItem('gp_faltas_nome', quem.value.trim()); }catch(e){}
-    await inserir('faltas', {loja_id:LOJA, item:nome, situacao:sit.value, obs:ob.value.trim() || null, anotado_por:quem.value.trim() || null, insumo_id:achou ? achou.id : null});
+    for(const nome of nomes){   // "caneta, ovos, azeite" vira 3 faltas, uma embaixo da outra
+      const achou = (ins || []).find(i=>normN(i.nome) === normN(nome));
+      await inserir('faltas', {loja_id:LOJA, item:nome, situacao:sit.value, obs:ob.value.trim() || null, anotado_por:quem.value.trim() || null, insumo_id:achou ? achou.id : null});
+    }
     await carregarFaltas(); desenhar();
   }, 'Falta anotada');
   box.appendChild(bt); c.appendChild(box);
@@ -4146,7 +4149,7 @@ async function telaFaltas(c){
   else{
     const lin = el('div', 'linha'); lin.style.marginBottom = '8px';
     const bi = el('button', 'btn cinza', '🖨 Imprimir faltas'); bi.onclick = ()=>imprimirFaltas(pend);
-    const bw = el('button', 'btn verde', '📲 Enviar para o WhatsApp do Fran'); bw.onclick = ()=>enviarFaltasWhats(pend);
+    const bw = el('button', 'btn verde', '📋 Copiar para colar no WhatsApp'); bw.onclick = ()=>enviarFaltasWhats(pend);
     lin.appendChild(bi); lin.appendChild(bw); c.appendChild(lin);
   }
   pend.forEach(f=>{
