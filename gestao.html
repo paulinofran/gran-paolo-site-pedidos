@@ -1950,7 +1950,7 @@ async function telaContas(c){
   // nova conta
   const nova = el('details'); nova.appendChild(el('summary', '', '+ Nova conta'));
   const fn = el('input'); fn.placeholder = 'Fornecedor'; fn.setAttribute('list', 'listaForn');
-  const nomesForn = (()=>{ const m = new Map(); forn.forEach(x=>m.set(String(x.nome).toLowerCase(), x.nome)); contas.forEach(x=>{ const n = String(x.fornecedor || '').trim(); if(n && !m.has(n.toLowerCase())) m.set(n.toLowerCase(), n); }); return Array.from(m.values()).sort((a, b)=>a.localeCompare(b, 'pt-BR')); })();
+  const nomesForn = (()=>{ const m = new Map(); forn.forEach(x=>m.set(String(x.nome).toLowerCase(), x.nome)); contas.forEach(x=>{ const n = String(x.fornecedor || '').trim(); if(n && !m.has(n.toLowerCase())) m.set(n.toLowerCase(), n); }); return Array.from(m.values()).filter(n=>!/^\s*\u{1F4B3}/u.test(n)).sort((a, b)=>a.localeCompare(b, 'pt-BR')); })();   // compras no cartao ("💳 Cora · ...") nao entram na lista de fornecedores; continuam achando pela busca
   const dl = el('datalist'); dl.id = 'listaForn'; nomesForn.forEach(n=>{ const o = el('option'); o.value = n; dl.appendChild(o); });
   const val = inputNum(''); const ven = el('input'); ven.type = 'date';
   const obs = el('input'); obs.placeholder = 'Observação (opcional)';
