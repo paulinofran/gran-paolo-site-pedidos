@@ -498,7 +498,7 @@ function editarCliente(p, nota){
 }
 function editarPedido(p){
   if(p.conta_id){
-    editarCliente(p, 'Este pedido foi lançado no PDV: item, borda e pagamento mudam pela Conta no PDV. Aqui dá para corrigir o nome e o endereço.');
+    editarCliente(p, 'Este pedido foi lançado no PDV: item, borda, desconto e pagamento mudam pela Conta no PDV. Aqui dá para corrigir o nome e o endereço.');
     return;
   }
   if(p.pagamento === 'Pix online (QR Code)' || p.mp_status){
@@ -601,6 +601,22 @@ function editarPedido(p){
   lbCoz.appendChild(chkCoz); lbCoz.appendChild(document.createTextNode('Reimprimir na cozinha também (só se mudou comida; sai o pedido todo)'));
   m.appendChild(lbCoz);
 
+  /* ---- desconto ou acrescimo (R$) ---- */
+  let ajTipo = 'desc', ajVal = 0;
+  const ajReal = () => ajVal > 0 ? (ajTipo === 'desc' ? -ajVal : ajVal) : 0;
+  m.appendChild(el('div', 'rotulo', '✏️ Desconto ou acréscimo (opcional)'));
+  const caixaAj = el('div', ''); caixaAj.style.cssText = 'background:#F7F1E8;border-radius:12px;padding:10px;margin-bottom:12px;';
+  const opAj = el('div', 'opcoes'); const bDesc = el('button', 'opcao sel', 'Desconto'), bAcr = el('button', 'opcao', 'Acréscimo');
+  const inAj = document.createElement('input'); inAj.type = 'text'; inAj.inputMode = 'decimal'; inAj.placeholder = 'Valor em R$ (ex.: 3,87)';
+  inAj.style.cssText = 'width:100%;padding:12px;border:1.5px solid #E5DCCD;border-radius:10px;font-size:18px;background:#fff;color:#2A1D15;margin-top:8px;';
+  const dicaAj = el('div', ''); dicaAj.style.cssText = 'font-size:13px;color:#7a6a5a;margin-top:6px;';
+  dicaAj.textContent = 'O valor entra nos preços dos itens, então total, caixa e conta batem. Se a nota fiscal já foi emitida, ela continua com o valor antigo.';
+  bDesc.onclick = () => { ajTipo = 'desc'; bDesc.classList.add('sel'); bAcr.classList.remove('sel'); atualizar(); };
+  bAcr.onclick = () => { ajTipo = 'acr'; bAcr.classList.add('sel'); bDesc.classList.remove('sel'); atualizar(); };
+  inAj.oninput = () => { let t = String(inAj.value || '').trim().replace(/[^\d.,]/g, ''); if(t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); ajVal = isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; atualizar(); };
+  opAj.appendChild(bDesc); opAj.appendChild(bAcr); caixaAj.appendChild(opAj); caixaAj.appendChild(inAj); caixaAj.appendChild(dicaAj);
+  m.appendChild(caixaAj);
+
   /* ---- forma de pagamento ---- */
   m.appendChild(el('div', 'rotulo', 'Forma de pagamento'));
   const op = el('div', 'opcoes'); m.appendChild(op);
@@ -621,7 +637,7 @@ function editarPedido(p){
     return ROTULO_PAG[forma];
   };
   const conf = el('button', 'confirmar', 'Salvar'); conf.id = 'btnSalvarEdicao';
-  const totalNovo = () => Math.max(0, Number(p.total) - tirarSoma() + bordaDelta() + (taxaNova - taxaAtual) + novos.reduce((s, i) => s + i.precoUnit * i.qtd, 0));
+  const totalNovo = () => Math.max(0, Number(p.total) - tirarSoma() + bordaDelta() + (taxaNova - taxaAtual) + novos.reduce((s, i) => s + i.precoUnit * i.qtd, 0) + ajReal());
   const pagMudou = () => !!forma && (forma !== atual || rotuloPag() !== p.pagamento || ((forma === 'Débito' || forma === 'Crédito') && (bandeira || null) !== (p.bandeira || null)));
   const atualizar = () => {
     sub.textContent = (p.nome || '') + ' · ' + reais(totalNovo()) + (Math.abs(totalNovo() - Number(p.total)) > 0.004 ? ' (era ' + reais(p.total) + ')' : '') + ' · cobrar: ' + (p.pagamento || '—');
@@ -663,7 +679,7 @@ function editarPedido(p){
     if(trocoRuim){ erroEd.textContent = isNaN(t) ? 'Troco inválido. Digite só o valor da nota, por exemplo 50.' : 'O troco precisa ser maior ou igual ao total (' + reais(totalNovo()) + ').'; erroEd.style.display = ''; }
     else if(erroEd.dataset.troco === '1'){ erroEd.style.display = 'none'; }
     erroEd.dataset.troco = trocoRuim ? '1' : '';
-    conf.disabled = !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou()) || (pagMudou() && cartao && !bandeira) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
+    conf.disabled = !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou() || ajVal > 0) || (pagMudou() && cartao && !bandeira) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
   };
   FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; if(f !== 'Débito' && f !== 'Crédito') bandeira = null; atualizar(); }; op.appendChild(b); });
   m.appendChild(rotBand); m.appendChild(band); m.appendChild(caixaTroco); m.appendChild(lbNota);
@@ -721,7 +737,11 @@ function editarPedido(p){
       }
       if(novos.length){
         await rpc('painel_acrescentar_itens', {p_pedido: p.id, p_itens: novos.slice(), p_cozinha: chkCoz.checked});
-        p.total = totalNovo(); novos.length = 0;     // ja gravado: se o pagamento falhar, nao soma de novo
+        p.total = totalNovo() - ajReal(); novos.length = 0;     // ja gravado: se o pagamento falhar, nao soma de novo
+      }
+      if(ajVal > 0){
+        await rpc('painel_ajustar_valor', {p_pedido: p.id, p_valor: ajReal()});
+        p.total = Number(p.total) + ajReal(); ajVal = 0; inAj.value = '';   // ja gravado: se o pagamento falhar, nao aplica de novo
       }
       if(pagMudou()){
         await rpc('painel_trocar_pagamento', {p_pedido: p.id, p_pagamento: rotuloPag()});
