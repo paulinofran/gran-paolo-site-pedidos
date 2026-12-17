@@ -4021,7 +4021,9 @@ function modalCampos(titulo, dica, rotulos, tipo){
     const ov = el('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
     const cx = el('div', 'cartao'); cx.style.cssText = 'max-width:360px;width:100%;background:#fff';
     cx.appendChild(el('div', 'nome', titulo)); if(dica) cx.appendChild(el('div', 'dica', dica));
-    const ins = rotulos.map(r=>{ const i = el('input'); i.type = tipo || 'password'; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.maxLength = 14; cx.appendChild(campo(r, i)); return i; });
+    const ins = rotulos.map(r=>{ const i = el('input'); i.type = (tipo === 'tel') ? 'tel' : 'text'; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.name = 'pin_' + Math.random().toString(36).slice(2); i.maxLength = 14;
+      i.setAttribute('data-lpignore', 'true'); i.setAttribute('data-1p-ignore', 'true');
+      if(tipo !== 'tel'){ i.style.webkitTextSecurity = 'disc'; i.style.textSecurity = 'disc'; } cx.appendChild(campo(r, i)); return i; });
     const lin = el('div', 'linha'); lin.style.marginTop = '10px';
     const ok = el('button', 'btn verde', 'OK'), no = el('button', 'btn cinza', 'Cancelar');
     const fim = (v)=>{ ov.remove(); res(v); };
