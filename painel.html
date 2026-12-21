@@ -420,7 +420,7 @@ function formaDeclarada(p){
 // Pergunta como o cliente pagou (a nota fiscal precisa). Devolve true se confirmou e gravou.
 function pedirPagamento(p){
   return new Promise(resolve => {
-    let forma = p.pagamento_final || formaDeclarada(p), bandeira = p.bandeira || null;
+    let forma = p.pagamento_final || formaDeclarada(p), bandeira = p.bandeira || '99';
     const fundo = el('div', 'modal-fundo'); fundo.id = 'modalPag';
     const m = el('div', 'modal-pag'); fundo.appendChild(m);
     m.appendChild(el('h3', '', 'Como o cliente pagou?'));
@@ -436,16 +436,16 @@ function pedirPagamento(p){
       rotBand.style.display = band.style.display = cartao ? '' : 'none';
       [...band.children].forEach(b => b.classList.toggle('sel', b.dataset.band === bandeira));
       lbNota.style.display = forma === 'Dinheiro' ? '' : 'none';      // pix e cartao sempre saem; dinheiro so se o cliente pedir
-      conf.disabled = !forma || (cartao && !bandeira);
+      conf.disabled = !forma;
     };
-    FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; if(f !== 'Débito' && f !== 'Crédito') bandeira = null; atualizar(); }; op.appendChild(b); });
-    m.appendChild(rotBand); m.appendChild(band); m.appendChild(lbNota);
-    BANDEIRAS.forEach(([cod, nome]) => { const b = el('button', 'opcao', nome); b.dataset.band = cod; b.onclick = () => { bandeira = cod; atualizar(); }; band.appendChild(b); });
+    FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; bandeira = (f === 'Débito' || f === 'Crédito') ? (bandeira || '99') : null; atualizar(); }; op.appendChild(b); });
+    m.appendChild(lbNota);
+    
     const rod = el('div', 'rodape'); const volta = el('button', 'cancelar', 'Voltar'); volta.id = 'btnVoltarPag';
     volta.onclick = () => { fundo.remove(); resolve(false); };
     conf.onclick = async () => {
       conf.disabled = true;
-      try{ await rpc('painel_definir_pagamento', {p_pedido: p.id, p_forma: forma, p_bandeira: bandeira, p_nota: forma === 'Dinheiro' ? chk.checked : null}); fundo.remove(); resolve(true); }
+      try{ await rpc('painel_definir_pagamento', {p_pedido: p.id, p_forma: forma, p_bandeira: (forma === 'Débito' || forma === 'Crédito') ? (bandeira || '99') : null, p_nota: forma === 'Dinheiro' ? chk.checked : null}); fundo.remove(); resolve(true); }
       catch(e){ avisoErro('Não consegui gravar o pagamento do #' + p.numero + '. Tente de novo.'); atualizar(); }
     };
     rod.appendChild(volta); rod.appendChild(conf); m.appendChild(rod);
@@ -506,7 +506,7 @@ function editarPedido(p){
     return;
   }
   const atual = formaDeclarada(p);
-  let forma = atual, bandeira = p.bandeira || null;
+  let forma = atual, bandeira = p.bandeira || '99';
   const novos = [];
   const tirar = new Set();     // posicoes (0, 1, 2...) dos itens do pedido que a atendente marcou para tirar
   const fundo = el('div', 'modal-fundo'); fundo.id = 'modalEditar';
@@ -638,7 +638,7 @@ function editarPedido(p){
   };
   const conf = el('button', 'confirmar', 'Salvar'); conf.id = 'btnSalvarEdicao';
   const totalNovo = () => Math.max(0, Number(p.total) - tirarSoma() + bordaDelta() + (taxaNova - taxaAtual) + novos.reduce((s, i) => s + i.precoUnit * i.qtd, 0) + ajReal());
-  const pagMudou = () => !!forma && (forma !== atual || rotuloPag() !== p.pagamento || ((forma === 'Débito' || forma === 'Crédito') && (bandeira || null) !== (p.bandeira || null)));
+  const pagMudou = () => !!forma && (forma !== atual || rotuloPag() !== p.pagamento);
   const atualizar = () => {
     sub.textContent = (p.nome || '') + ' · ' + reais(totalNovo()) + (Math.abs(totalNovo() - Number(p.total)) > 0.004 ? ' (era ' + reais(p.total) + ')' : '') + ' · cobrar: ' + (p.pagamento || '—');
     if(ehEntrega){
@@ -679,11 +679,11 @@ function editarPedido(p){
     if(trocoRuim){ erroEd.textContent = isNaN(t) ? 'Troco inválido. Digite só o valor da nota, por exemplo 50.' : 'O troco precisa ser maior ou igual ao total (' + reais(totalNovo()) + ').'; erroEd.style.display = ''; }
     else if(erroEd.dataset.troco === '1'){ erroEd.style.display = 'none'; }
     erroEd.dataset.troco = trocoRuim ? '1' : '';
-    conf.disabled = !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou() || ajVal > 0) || (pagMudou() && cartao && !bandeira) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
+    conf.disabled = !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou() || ajVal > 0) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
   };
-  FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; if(f !== 'Débito' && f !== 'Crédito') bandeira = null; atualizar(); }; op.appendChild(b); });
-  m.appendChild(rotBand); m.appendChild(band); m.appendChild(caixaTroco); m.appendChild(lbNota);
-  BANDEIRAS.forEach(([cod, nome]) => { const b = el('button', 'opcao', nome); b.dataset.band = cod; b.onclick = () => { bandeira = cod; atualizar(); }; band.appendChild(b); });
+  FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; bandeira = (f === 'Débito' || f === 'Crédito') ? (bandeira || '99') : null; atualizar(); }; op.appendChild(b); });
+  m.appendChild(caixaTroco); m.appendChild(lbNota);
+  
 
   /* menu */
   let cats = [];
@@ -745,7 +745,7 @@ function editarPedido(p){
       }
       if(pagMudou()){
         await rpc('painel_trocar_pagamento', {p_pedido: p.id, p_pagamento: rotuloPag()});
-        await rpc('painel_definir_pagamento', {p_pedido: p.id, p_forma: forma, p_bandeira: bandeira, p_nota: forma === 'Dinheiro' ? chk.checked : null});
+        await rpc('painel_definir_pagamento', {p_pedido: p.id, p_forma: forma, p_bandeira: (forma === 'Débito' || forma === 'Crédito') ? (bandeira || '99') : null, p_nota: forma === 'Dinheiro' ? chk.checked : null});
       }
       fundo.remove(); await carregar();
     }catch(e){

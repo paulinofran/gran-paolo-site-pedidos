@@ -1436,11 +1436,12 @@ function abrirConta(){
   j.appendChild(bcl);
   // ---- pagamentos (pode dividir: cada parte numa forma) ----
   const pagos = (detalhe.pagamentos || []), recebido = pagos.reduce((a,g)=>a+Number(g.valor),0);
-  const bpg = el('div','bloco'); bpg.style.marginTop = '12px'; bpg.appendChild(el('h3','','Pagamento'));
+  const bpg = el('div','bloco'); bpg.style.marginTop = '12px'; bpg.appendChild(el('h3','','Pagamento (cada pessoa paga o seu valor)'));
   pagos.forEach(g=>{ const l = el('div','linha'); l.appendChild(el('span','', g.forma)); const d = el('div'); d.style.cssText = 'display:flex;gap:8px;align-items:center';
     d.appendChild(el('span','',money(g.valor))); const x = el('button','btn peq','Desfazer'); x.onclick = async ()=>{ try{ await rpc('mesa_desfazer_pagamento',{p_loja:LOJA,p_pagamento:g.id}); await carregarDetalhe(); fechar(); abrirConta(); }catch(e){ aviso(e.message); } }; d.appendChild(x); l.appendChild(d); bpg.appendChild(l); });
   const tfalta = el('div','total'); bpg.appendChild(tfalta);
-  bpg.appendChild(el('div','rot','Valor que o cliente entregou agora'));
+  const dicaPg = el('div','rot',''); dicaPg.style.cssText = 'margin:2px 0 8px;font-size:.95em'; bpg.appendChild(dicaPg);
+  bpg.appendChild(el('div','rot','Quanto esta pessoa pagou agora (R$)'));
   const iVal = el('input'); iVal.type = 'text'; iVal.inputMode = 'decimal'; iVal.style.width = '100%'; bpg.appendChild(iVal);
   const tTroco = el('div','total'); tTroco.style.cssText = 'display:none;background:#fff3cd;color:#7a4b00;margin-top:8px;font-size:1.15em'; bpg.appendChild(tTroco);
   bpg.appendChild(el('div','rot','Forma de pagamento'));
@@ -1482,8 +1483,10 @@ function abrirConta(){
   j.appendChild(bpg);
   const falta = ()=> arred(recalcula() - recebido);
   function atualizaPag(){ const f = falta(); tfalta.innerHTML = ''; tfalta.appendChild(el('span','', f > 0.009 ? 'Falta receber' : 'Tudo recebido')); tfalta.appendChild(el('span','', money(Math.max(f,0))));
-    const v = num(iVal.value); bRec.textContent = f <= 0.009 ? 'Fechar conta' : (v >= f - 0.005 ? 'Receber e fechar conta' : 'Receber este valor (parcial)');
-    const tr = trocoAtual(); tTroco.innerHTML = ''; if(tr > 0.009){ tTroco.style.display = 'flex'; tTroco.appendChild(el('span','','Troco a devolver')); tTroco.appendChild(el('span','',money(tr))); } else tTroco.style.display = 'none'; atualizaNota(); }
+    const v = num(iVal.value); bRec.textContent = f <= 0.009 ? 'Fechar conta' : (v >= f - 0.005 ? 'Receber e fechar conta' : 'Registrar este pagamento (a conta continua aberta)');
+    const tr = trocoAtual(); tTroco.innerHTML = ''; if(tr > 0.009){ tTroco.style.display = 'flex'; tTroco.appendChild(el('span','','Troco a devolver')); tTroco.appendChild(el('span','',money(tr))); } else tTroco.style.display = 'none';
+    dicaPg.textContent = f <= 0.009 ? '' : (recebido > 0.009 ? 'Já recebido ' + money(recebido) + '. Falta ' + money(f) + '. Digite o valor da próxima pessoa, escolha a forma e registre.' : 'Se mais de uma pessoa vai pagar: digite o valor da primeira, escolha a forma e registre. Repita para as outras até zerar.');
+    atualizaNota(); }
   function trocoAtual(){ const f = falta(), v = num(iVal.value); return (forma === 'Dinheiro' && f > 0.009 && v > f + 0.005) ? arred(v - f) : 0; }
   iVal.value = String(Math.max(falta(),0).toFixed(2)).replace('.',','); iDesc.addEventListener('input', ()=>{ iVal.value = String(Math.max(falta(),0).toFixed(2)).replace('.',','); atualizaPag(); }); iAcr.addEventListener('input', ()=>{ iVal.value = String(Math.max(falta(),0).toFixed(2)).replace('.',','); atualizaPag(); });
   iVal.oninput = atualizaPag; atualizaPag();
@@ -1509,7 +1512,7 @@ function abrirConta(){
         }
         const ganhou = (Number(rf.cashback_ganho) > 0 || Number(rf.pontos_ganhos) > 0) ? ' Cliente ganhou ' + (Number(rf.cashback_ganho) > 0 ? money(Number(rf.cashback_ganho)) + ' de cashback' : '') + (Number(rf.cashback_ganho) > 0 && Number(rf.pontos_ganhos) > 0 ? ' e ' : '') + (Number(rf.pontos_ganhos) > 0 ? rf.pontos_ganhos + ' ponto(s)' : '') + '.' : '';
         fechar(); aviso((ehRapido(mesaAtual) ? 'Atendimento finalizado.' : 'Conta fechada. Mesa livre.') + (troco > 0 ? ' Troco: ' + money(troco) + '.' : '') + ganhou + avisoNota); if(troco > 0 || ganhou || avisoNota){ clearTimeout(aviso.t); aviso.t = setTimeout(()=>$('aviso').classList.add('oculto'), 9000); } tela = telaBase(); carrinho = []; await atualizarContas(); desenhar(); }
-      else{ await carregarDetalhe(); fechar(); aviso('Recebido ' + money(v) + ' em ' + forma + '.'); abrirConta(); }
+      else{ await carregarDetalhe(); fechar(); aviso('Registrado ' + money(v) + ' em ' + forma + '. Ainda falta receber o restante.'); abrirConta(); }
     }catch(e){ bRec.disabled = false; aviso('Não consegui: ' + e.message); }
   };
   const ac = el('div','acoes');
