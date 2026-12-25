@@ -1361,8 +1361,10 @@ function promoDisponivel(pm){
   return !!pm.disponivel && (PROMOS_TRAVADAS.indexOf(pm.slug) < 0 || PROMOS_LIBERADAS.indexOf(pm.slug) >= 0) && (!modalidadeAtual || !pm.canais || pm.canais.indexOf(modalidadeAtual) >= 0);
 }
 function ordemDasAbas(){
-  const base = CATEGORIAS_ORDEM.filter(c=>c!=='Promoção');
-  return PROMOS_BANCO.some(promoDisponivel) ? ['Promoção', ...base] : CATEGORIAS_ORDEM;
+  // Sobremesa so aparece como aba quando existe algum produto nessa categoria
+  const ordem = CATEGORIAS_ORDEM.filter(c=>c!=='Sobremesa' || CATALOGO.some(p=>p.categoria==='Sobremesa'));
+  const base = ordem.filter(c=>c!=='Promoção');
+  return PROMOS_BANCO.some(promoDisponivel) ? ['Promoção', ...base] : ordem;
 }
 // opcoes de uma etapa: [{id, nome, preco}]
 function opcoesDaEtapa(et){
