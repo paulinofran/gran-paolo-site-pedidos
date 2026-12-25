@@ -125,6 +125,7 @@ header.top .sub{font-size:12px;color:rgba(255,255,255,.85);margin-top:3px;}
 /* ---------- Categorias / tabs ---------- */
 .tabs{display:flex;gap:8px;overflow-x:auto;padding:14px 16px 4px;position:sticky;top:78px;background:var(--bg);z-index:20;}
 .tabs::-webkit-scrollbar{display:none;}
+@media (hover:hover) and (pointer:fine){ .tabs{flex-wrap:wrap;overflow-x:visible;} }  /* no PC (mouse) as abas quebram de linha, sem esconder nenhuma */
 .tab{flex:none;padding:8px 14px;border-radius:20px;border:1.5px solid var(--line);background:#fff;
   font-size:13px;font-weight:600;color:var(--ink-soft);white-space:nowrap;}
 .tab.active{background:var(--accent);border-color:var(--accent);color:#fff;}
