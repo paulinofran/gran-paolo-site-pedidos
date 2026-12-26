@@ -568,6 +568,21 @@ function editarPedido(p){
     caixaBorda.style.display = caixaBorda.children.length ? '' : 'none';
   };
 
+  /* ---- trocar sabor (tira a pizza antiga e acrescenta a nova, mantendo tamanho, borda e observacao) ---- */
+  let cats = [];
+  let trocaAberta = -1;
+  const trocas = {};      // posicao do item antigo -> o item novo (esta em novos[])
+  const TAM_RE = /^(grande|pequena|m[eé]dia)/i;
+  const partesTam = i => {
+    let t = String(i.tamanho || ''), obs = '', borda = '', promoSuf = '';
+    const ix = t.indexOf(' • Obs: '); if(ix >= 0){ obs = t.slice(ix); t = t.slice(0, ix); }
+    const mp = /( — .+)$/.exec(t); if(mp){ promoSuf = mp[1]; t = t.slice(0, t.length - promoSuf.length); }
+    const mb = / • Borda: (.+)$/.exec(t); if(mb){ borda = mb[1].trim(); t = t.slice(0, t.length - mb[0].length); }
+    return {base: t.replace(/\s*\(gr[aá]tis\)\s*$/i, '').trim(), baseOrig: t, obs, borda, promoSuf};
+  };
+  const pizzasCard = () => { const out = []; (cats || []).forEach(c => c.produtos.forEach(x => { if((x.tamanhos || []).some(t => TAM_RE.test(String(t.nome || '')))) out.push(x); })); return out; };
+  const precoPizza = (x, tam) => { const t = (x.tamanhos || []).find(y => String(y.nome).toLowerCase() === String(tam).toLowerCase()); return t ? Number(t.preco) : null; };
+
   /* ---- tirar item ---- */
   const itensPed = Array.isArray(p.itens) ? p.itens : [];
   const rotItem = i => { const nm = String(i.nome || ''); return (i.qtd || 1) + 'x ' + (nm.indexOf('Meio a Meio: ') === 0 ? 'Meio a Meio (' + nm.slice(13).replace(/Pizza /g, '') + ')' : nm) + (i.tamanho && i.tamanho !== 'Única' ? ' (' + i.tamanho + ')' : ''); };
@@ -575,12 +590,11 @@ function editarPedido(p){
   const tirarSoma = () => [...tirar].reduce((s, k) => s + valItem(itensPed[k] || {}), 0);
   const caixaTirar = el('div', ''); caixaTirar.style.cssText = 'background:#F7F1E8;border-radius:12px;padding:10px;margin-bottom:12px;font-size:15px;';
   const avisoTirar = el('div', ''); avisoTirar.style.cssText = 'font-size:13px;color:#8a5a00;margin-top:6px;display:none;';
-  if(itensPed.length > 1){
-    m.appendChild(el('div', 'rotulo', 'Tirar item do pedido'));
-    m.appendChild(caixaTirar);
-  } else {
-    const dica = el('div', ''); dica.style.cssText = 'font-size:13px;color:#7a6a5a;margin-bottom:10px;';
-    dica.textContent = 'Este pedido tem só 1 item. Para tirar tudo, feche e use “Cancelar pedido”.';
+  m.appendChild(el('div', 'rotulo', itensPed.length > 1 ? 'Tirar ou trocar item do pedido' : 'Trocar item do pedido'));
+  m.appendChild(caixaTirar);
+  if(itensPed.length <= 1){
+    const dica = el('div', ''); dica.style.cssText = 'font-size:13px;color:#7a6a5a;margin:-6px 0 10px;';
+    dica.textContent = 'Este pedido tem só 1 item. Dá para trocar o sabor; para tirar tudo, feche e use “Cancelar pedido”.';
     m.appendChild(dica);
   }
 
@@ -639,6 +653,40 @@ function editarPedido(p){
   const conf = el('button', 'confirmar', 'Salvar'); conf.id = 'btnSalvarEdicao';
   const totalNovo = () => Math.max(0, Number(p.total) - tirarSoma() + bordaDelta() + (taxaNova - taxaAtual) + novos.reduce((s, i) => s + i.precoUnit * i.qtd, 0) + ajReal());
   const pagMudou = () => !!forma && (forma !== atual || rotuloPag() !== p.pagamento);
+  const caixaTroca = (k, i) => {
+    const pt = partesTam(i), pizzas = pizzasCard();
+    const box = el('div', ''); box.style.cssText = 'background:#fff;border:1.5px solid #E5DCCD;border-radius:10px;padding:10px;margin:4px 0 8px;';
+    const css = 'width:100%;padding:10px;border:1.5px solid #E5DCCD;border-radius:10px;font-size:16px;margin-bottom:8px;background:#fff;color:#2A1D15;';
+    if(!pizzas.length){ box.textContent = 'Carregando o cardápio... feche e abra de novo se não aparecer.'; return box; }
+    const disp = pizzas.filter(x => precoPizza(x, pt.base) !== null);
+    const mkSel = (vazio) => { const s2 = document.createElement('select'); s2.style.cssText = css; if(vazio){ const o = document.createElement('option'); o.value = ''; o.textContent = vazio; s2.appendChild(o); } disp.forEach((x, n) => { const o = document.createElement('option'); o.value = n; o.textContent = x.nome + ' · ' + reais(precoPizza(x, pt.base)); s2.appendChild(o); }); return s2; };
+    box.appendChild(el('div', 'rotulo', 'Novo sabor (' + pt.base + ')'));
+    const s1 = mkSel(''); box.appendChild(s1);
+    box.appendChild(el('div', 'rotulo', 'Meio a meio? Escolha o 2º sabor (ou deixe sem)'));
+    const s2 = mkSel('Sem segundo sabor (pizza inteira)'); box.appendChild(s2);
+    const ehPromoItem = !!i.promo || !!pt.promoSuf;
+    const aviso = el('div', ''); aviso.style.cssText = 'font-size:13px;color:#8a5a00;margin-bottom:8px;';
+    aviso.textContent = ehPromoItem ? 'Item de promoção: o valor do combo fica igual ao de antes.' : 'O valor muda para o do novo sabor (meio a meio: média dos dois). Borda e observação ficam.';
+    box.appendChild(aviso);
+    const ok = el('button', 'opcao', 'Trocar'); ok.style.cssText = 'padding:10px 16px;font-size:16px;margin-right:8px;';
+    const no = el('button', 'opcao', 'Cancelar'); no.style.cssText = 'padding:10px 16px;font-size:16px;';
+    ok.onclick = () => {
+      const a = disp[s1.value], b = s2.value !== '' ? disp[s2.value] : null;
+      if(!a) return;
+      if(b && b.nome === a.nome){ aviso.textContent = 'Escolha dois sabores diferentes para o meio a meio.'; return; }
+      const nome = b ? 'Meio a Meio: ' + a.nome + ' / ' + b.nome : a.nome;
+      let preco;
+      if(ehPromoItem) preco = Number(i.precoUnit) || 0;
+      else { const bd = ((cardapioEdicao && cardapioEdicao.bordas) || []).find(x => String(x.nome).toLowerCase() === String(pt.borda).toLowerCase()); const pb = pt.borda ? (bd ? Number(bd.preco) : precoBorda(pt.borda)) : 0; const base = b ? (precoPizza(a, pt.base) + precoPizza(b, pt.base)) / 2 : precoPizza(a, pt.base); preco = Math.round((base + pb) * 100) / 100; }
+      const tam = pt.baseOrig + (pt.borda ? ' • Borda: ' + pt.borda : '') + pt.promoSuf + pt.obs;
+      const novo = {qtd: Number(i.qtd) || 1, nome, tamanho: tam, precoUnit: preco, promo: ehPromoItem};
+      if(k in bordaNova) delete bordaNova[k];
+      novos.push(novo); trocas[k] = novo; tirar.add(k); trocaAberta = -1; atualizar();
+    };
+    no.onclick = () => { trocaAberta = -1; atualizar(); };
+    box.appendChild(ok); box.appendChild(no);
+    return box;
+  };
   const atualizar = () => {
     sub.textContent = (p.nome || '') + ' · ' + reais(totalNovo()) + (Math.abs(totalNovo() - Number(p.total)) > 0.004 ? ' (era ' + reais(p.total) + ')' : '') + ' · cobrar: ' + (p.pagamento || '—');
     if(ehEntrega){
@@ -651,9 +699,21 @@ function editarPedido(p){
       const l = el('div', '', rotItem(i) + ' · ' + reais(valItem(i)) + '  ');
       l.style.cssText = 'padding:5px 0;' + (marcado ? 'text-decoration:line-through;color:#b3261e;' : '');
       const x = el('button', '', marcado ? 'desfazer' : 'tirar'); x.style.cssText = 'background:none;border:0;color:#b3261e;text-decoration:underline;font-size:14px;cursor:pointer;padding:4px 6px;';
-      if(!marcado && tirar.size >= itensPed.length - 1){ x.disabled = true; x.style.opacity = '.4'; x.title = 'Para tirar tudo, use Cancelar pedido'; }
-      x.onclick = () => { if(marcado) tirar.delete(k); else tirar.add(k); atualizar(); };
+      const soTroca = (k in trocas);
+      if(!marcado && tirar.size >= itensPed.length - 1 - 0 && !novos.length){ x.disabled = true; x.style.opacity = '.4'; x.title = 'Para tirar tudo, use Cancelar pedido'; }
+      if(soTroca){ x.textContent = 'desfazer troca'; }
+      x.onclick = () => {
+        if(soTroca){ const n = trocas[k]; const ix = novos.indexOf(n); if(ix >= 0) novos.splice(ix, 1); delete trocas[k]; tirar.delete(k); }
+        else if(marcado) tirar.delete(k); else tirar.add(k);
+        atualizar();
+      };
       caixaTirar.appendChild(l); l.appendChild(x);
+      if(!marcado && ehPizzaItem(i)){
+        const bt = el('button', '', 'trocar sabor'); bt.style.cssText = 'background:none;border:0;color:#1b5e20;text-decoration:underline;font-size:14px;cursor:pointer;padding:4px 6px;font-weight:700;';
+        bt.onclick = () => { trocaAberta = (trocaAberta === k ? -1 : k); atualizar(); };
+        l.appendChild(bt);
+      }
+      if(trocaAberta === k && !marcado) caixaTirar.appendChild(caixaTroca(k, i));
     });
     avisoTirar.textContent = [...tirar].some(k => { const i = itensPed[k] || {}; return i.promo || /—/.test(String(i.tamanho || '')); })
       ? 'Atenção: este item é de uma promoção. Confira com o cliente se o valor novo está certo.' : '';
@@ -663,8 +723,10 @@ function editarPedido(p){
     novos.forEach((i, k) => {
       const l = el('div', '', '+ ' + i.qtd + 'x ' + i.nome + (i.tamanho && i.tamanho !== 'Única' ? ' (' + i.tamanho + ')' : '') + ' · ' + reais(i.precoUnit * i.qtd) + '  ');
       l.style.cssText = 'padding:4px 0;';
-      const x = el('button', '', 'tirar'); x.style.cssText = 'background:none;border:0;color:#b3261e;text-decoration:underline;font-size:13px;cursor:pointer;';
-      x.onclick = () => { novos.splice(k, 1); atualizar(); };
+      const kt = Object.keys(trocas).find(q => trocas[q] === i);
+      if(kt !== undefined) l.firstChild.textContent = '↔ troca: ' + l.firstChild.textContent.slice(2);
+      const x = el('button', '', kt !== undefined ? 'desfazer' : 'tirar'); x.style.cssText = 'background:none;border:0;color:#b3261e;text-decoration:underline;font-size:13px;cursor:pointer;';
+      x.onclick = () => { novos.splice(k, 1); if(kt !== undefined){ delete trocas[kt]; tirar.delete(Number(kt)); } atualizar(); };
       l.appendChild(x); lista.appendChild(l);
     });
     lbCoz.style.display = (novos.length || tirar.size || Object.keys(bordaNova).length) ? '' : 'none';
@@ -679,14 +741,14 @@ function editarPedido(p){
     if(trocoRuim){ erroEd.textContent = isNaN(t) ? 'Troco inválido. Digite só o valor da nota, por exemplo 50.' : 'O troco precisa ser maior ou igual ao total (' + reais(totalNovo()) + ').'; erroEd.style.display = ''; }
     else if(erroEd.dataset.troco === '1'){ erroEd.style.display = 'none'; }
     erroEd.dataset.troco = trocoRuim ? '1' : '';
-    conf.disabled = !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou() || ajVal > 0) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
+    const removeTudo = tirar.size >= itensPed.length && !novos.length;
+    conf.disabled = removeTudo || !(novos.length || tirar.size || Object.keys(bordaNova).length || pagMudou() || endMudou() || ajVal > 0) || trocoRuim;   // bandeira so e exigida se a forma de pagamento foi mudada
   };
   FORMAS_PAG.forEach(f => { const b = el('button', 'opcao', f); b.dataset.forma = f; b.onclick = () => { forma = f; bandeira = (f === 'Débito' || f === 'Crédito') ? (bandeira || '99') : null; atualizar(); }; op.appendChild(b); });
   m.appendChild(caixaTroco); m.appendChild(lbNota);
   
 
   /* menu */
-  let cats = [];
   const povoar = (sel, itens, rot) => { sel.textContent = ''; itens.forEach((t, k) => { const o = document.createElement('option'); o.value = k; o.textContent = rot(t); sel.appendChild(o); }); };
   const trocouCat = () => { const c = cats[selCat.value]; povoar(selProd, c ? c.produtos : [], x => x.nome); trocouProd(); };
   const trocouProd = () => { const c = cats[selCat.value], x = c && c.produtos[selProd.value]; povoar(selTam, x ? x.tamanhos : [], t => t.nome + ' · ' + reais(t.preco)); };
@@ -719,6 +781,7 @@ function editarPedido(p){
         p.total = Number(p.total) - taxaAtual + taxaNova; p.taxa_entrega = taxaNova; p.endereco = inEnd.value.trim(); p.bairro = bairroNovo; taxaAtual = taxaNova;
       }
       for(const k of Object.keys(bordaNova)){
+        if(tirar.has(Number(k))){ delete bordaNova[k]; continue; }
         await rpc('painel_definir_borda', {p_pedido: p.id, p_indice: Number(k), p_borda: bordaNova[k], p_cozinha: chkCoz.checked});
         const i = (p.itens || [])[k]; if(i){
           const velha = bordaAtualDe(i), delta = precoBorda(bordaNova[k]) - precoBorda(velha);
@@ -729,15 +792,16 @@ function editarPedido(p){
         }
         delete bordaNova[k];
       }
+      if(novos.length){      // primeiro acrescenta (os itens novos vao para o fim, entao as posicoes dos antigos nao mudam); depois tira. Assim a troca funciona ate em pedido de 1 item
+        await rpc('painel_acrescentar_itens', {p_pedido: p.id, p_itens: novos.slice(), p_cozinha: chkCoz.checked && !tirar.size});
+        p.total = Number(p.total) + novos.reduce((s, i) => s + i.precoUnit * i.qtd, 0); novos.length = 0;     // ja gravado: se o pagamento falhar, nao soma de novo
+        Object.keys(trocas).forEach(q => delete trocas[q]);
+      }
       if(tirar.size){
         await rpc('painel_remover_itens', {p_pedido: p.id, p_indices: [...tirar].sort((a, b) => a - b), p_cozinha: chkCoz.checked});
         const antes = Number(p.total), sobrou = itensPed.filter((i, k) => !tirar.has(k));
         p.total = Math.max(0, antes - tirarSoma()); p.itens = sobrou;   // ja gravado: atualiza aqui para nao tirar de novo se o pagamento falhar
         itensPed.length = 0; sobrou.forEach(i => itensPed.push(i)); tirar.clear();
-      }
-      if(novos.length){
-        await rpc('painel_acrescentar_itens', {p_pedido: p.id, p_itens: novos.slice(), p_cozinha: chkCoz.checked});
-        p.total = totalNovo() - ajReal(); novos.length = 0;     // ja gravado: se o pagamento falhar, nao soma de novo
       }
       if(ajVal > 0){
         await rpc('painel_ajustar_valor', {p_pedido: p.id, p_valor: ajReal()});

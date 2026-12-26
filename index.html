@@ -222,6 +222,11 @@ header.top{padding:10px 16px 10px;padding-top:calc(10px + env(safe-area-inset-to
 .opcao-tamanho button.selected{background:var(--accent);border-color:var(--accent);color:#fff;}
 .opcao-tamanho button small{display:block;font-weight:400;font-size:11.5px;opacity:.85;margin-top:2px;}
 
+.obs-item{margin:12px 0 2px;}
+.obs-item label{display:block;font-size:13px;font-weight:600;color:var(--ink-soft);margin-bottom:5px;}
+.obs-item input{width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;font-size:14px;background:#fff;color:var(--ink);}
+.obs-item input:focus{outline:none;border-color:var(--red,#ee4152);}
+.promo-etapa .obs-item{margin:8px 0 0;}
 .qtd-row{display:flex;align-items:center;justify-content:space-between;margin:16px 0 4px;}
 .qtd-stepper{display:flex;align-items:center;gap:14px;}
 .qtd-stepper button{width:34px;height:34px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font-size:17px;font-weight:700;color:var(--accent-dark);}
@@ -512,13 +517,17 @@ body.com-barra #app{padding-bottom:150px;}
     <p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 16px;">Confirme os dados e enviaremos tudo pronto pro WhatsApp da pizzaria.</p>
 
     <div class="field">
-      <label>Seu nome</label>
-      <input type="text" id="campoNome" placeholder="Como podemos te chamar?">
-    </div>
-
-    <div class="field">
       <label>Seu WhatsApp</label>
       <input type="tel" id="campoTelefone" placeholder="(84) 9 9999-9999">
+    </div>
+
+    <div class="field hidden" id="nomeConhecidoBox" style="font-size:14px;">
+      Pedido em nome de <b id="nomeConhecidoTxt"></b> ✓ <a href="#" onclick="return trocarNomeCliente();" style="margin-left:6px;font-size:12.5px;">não sou eu</a>
+    </div>
+
+    <div class="field" id="campoNomeWrap">
+      <label>Seu nome</label>
+      <input type="text" id="campoNome" placeholder="Como podemos te chamar?">
     </div>
 
     <div id="campoEnderecoWrap" class="hidden">
@@ -636,6 +645,7 @@ body.com-barra #app{padding-bottom:150px;}
         <button onclick="alterarQtdModal(1)">+</button>
       </div>
     </div>
+    <div class="obs-item"><label for="modalObs">Observação (opcional)</label><input type="text" id="modalObs" maxlength="120" autocomplete="off" placeholder="Ex.: sem cebola, bem assada, sem gelo"></div>
     <div class="sheet-footer">
       <button class="btn-full btn-primary" id="btnAddCarrinho" onclick="confirmarAddProduto()">Adicionar — R$ 0,00</button>
     </div>
@@ -701,6 +711,7 @@ body.com-barra #app{padding-bottom:150px;}
         <button onclick="alterarQtdMeio(1)">+</button>
       </div>
     </div>
+    <div class="obs-item"><label for="meioObs">Observação (opcional)</label><input type="text" id="meioObs" maxlength="120" autocomplete="off" placeholder="Ex.: sem cebola em um dos sabores"></div>
     <div class="sheet-footer">
       <button class="btn-full btn-primary" id="btnAddMeio" onclick="confirmarAddMeio()">Escolha o tamanho</button>
     </div>
@@ -1072,7 +1083,54 @@ function telParaSaldo(){
   if(d.length >= 12 && d.indexOf('55') === 0) d = d.slice(2);
   return d;
 }
-function agendarBuscaSaldo(){ clearTimeout(saldoTimer); saldoTimer = setTimeout(buscarSaldo, 600); }
+function agendarBuscaSaldo(){ clearTimeout(saldoTimer); saldoTimer = setTimeout(buscarSaldo, 600); setTimeout(reconhecerClientePeloTelefone, 650); }
+/* Cliente ja cadastrado: pelo telefone o site descobre o nome e nao pergunta de novo. Cliente novo preenche normalmente. */
+let nomeAutoTel = '', nomeAutoValor = '', nomeBuscaTel = '';
+function mostrarNomeConhecido(nome){
+  document.getElementById('campoNome').value = nome;
+  document.getElementById('nomeConhecidoTxt').textContent = nome;
+  document.getElementById('campoNomeWrap').classList.add('hidden');
+  document.getElementById('nomeConhecidoBox').classList.remove('hidden');
+}
+function trocarNomeCliente(){
+  nomeAutoTel = ''; nomeAutoValor = '';
+  document.getElementById('nomeConhecidoBox').classList.add('hidden');
+  document.getElementById('campoNomeWrap').classList.remove('hidden');
+  const c = document.getElementById('campoNome'); c.value = ''; c.focus();
+  return false;
+}
+async function reconhecerClientePeloTelefone(){
+  const tel = telParaSaldo();
+  const cNome = document.getElementById('campoNome');
+  if(!cNome) return;
+  if(tel.length < 10){
+    // telefone apagado/incompleto: volta a pedir o nome se ele tinha vindo do cadastro
+    if(nomeAutoTel){ trocarNomeCliente(); cNome.blur(); }
+    return;
+  }
+  if(nomeAutoTel && nomeAutoTel !== tel){ trocarNomeCliente(); cNome.blur(); }   // trocou de numero
+  if(nomeAutoTel === tel) return;
+  let nome = '';
+  try{
+    if(normalizaTel(localStorage.getItem('gp_cliente_telefone')||'') === tel) nome = (localStorage.getItem('gp_cliente_nome')||'').trim();
+  }catch(e){}
+  const digitado = cNome.value.trim();
+  if(digitado && !nomeAutoTel && digitado !== nome && !clienteBuscadoTel) return;   // a pessoa digitou outro nome: nao mexe
+  if(!nome && nomeBuscaTel !== tel){
+    nomeBuscaTel = tel;
+    try{
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/buscar_cliente`, {
+        method: "POST",
+        headers: {"apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json"},
+        body: JSON.stringify({p_loja: LOJA_ID, p_telefone: tel}),
+      });
+      if(r.ok){ const j = await r.json(); if(j && j.primeiro_nome) nome = String(j.primeiro_nome).trim(); }
+    }catch(e){}
+  }
+  if(!nome || telParaSaldo() !== tel) return;        // cliente novo (ou numero mudou durante a busca)
+  nomeAutoTel = tel; nomeAutoValor = nome;
+  mostrarNomeConhecido(nome);
+}
 async function buscarSaldo(){
   const tel = telParaSaldo();
   if(tel.length < 10){ saldoCliente = null; saldoTelefone = ''; atualizarTotalCheckout(); return; }
@@ -1176,7 +1234,7 @@ function calcularDescontos(){
 function estimarGanho(){
   const r = regrasLoja; if(!r || !carrinho.length) return null;
   const d = calcularDescontos();
-  const ehPromo = i => i.promo || /promo/i.test(i.tamanho || '');
+  const ehPromo = i => i.promo || /promo/i.test(semObs(i.tamanho));
   let cb = 0, pts = 0;
   if(r.cashback_ativo && (r.canais_cashback||[]).indexOf(modalidadeAtual) >= 0){
     const itens = carrinho.reduce((a,i)=>a + ((r.cashback_exclui_promocoes && ehPromo(i)) ? 0 : i.precoUnit*i.qtd), 0);
@@ -1263,7 +1321,7 @@ function enviarSaldoDoPedido(telefone, cashback, pontos){
 let PROMOS_BANCO = [];
 let abaManual = false;      // o cliente ja escolheu uma aba sozinho?
 let promoPendente = null;
-let promoAtual = null, promoEscolhas = [], promoQtd = 1;
+let promoAtual = null, promoEscolhas = [], promoQtd = 1, promoObs = [];
 const ROTULO_DIAS = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
 // Meio a meio: cada sabor numa linha (só na tela; o texto enviado ao WhatsApp não muda)
 function nomeItemHtml(nome){
@@ -1411,7 +1469,7 @@ function criarCardPromo(pm){
 function abrirPromo(slug){
   const pm = PROMOS_BANCO.find(x=>x.slug===slug); if(!pm) return;
   if(PROMOS_TRAVADAS.indexOf(slug) >= 0 && PROMOS_LIBERADAS.indexOf(slug) < 0) return;   // promocao com codigo: so abre depois do codigo
-  promoAtual = pm; promoQtd = 1; promoEscolhas = pm.etapas.map(et=>{ const ops = opcoesDaEtapa(et); return etapaFixa(et, ops) ? [ops[0]] : []; });
+  promoAtual = pm; promoQtd = 1; promoObs = []; promoEscolhas = pm.etapas.map(et=>{ const ops = opcoesDaEtapa(et); return etapaFixa(et, ops) ? [ops[0]] : []; });
   document.getElementById('promoTitulo').textContent = pm.nome;
   document.getElementById('promoDesc').textContent = pm.descricao || '';
   document.getElementById('promoQtd').textContent = '1';
@@ -1447,6 +1505,12 @@ function desenharPromo(){
         lista.appendChild(b);
       });
       sec.appendChild(lista);
+    }
+    if(et.tipo !== 'borda' && esc.length >= mn){
+      const ob = document.createElement('div'); ob.className = 'obs-item';
+      ob.innerHTML = '<label>Observação desta pizza (opcional)</label><input type="text" maxlength="120" autocomplete="off" placeholder="Ex.: sem cebola, bem assada">';
+      const oi = ob.querySelector('input'); oi.value = promoObs[k] || ''; oi.oninput = ()=>{ promoObs[k] = oi.value; };
+      sec.appendChild(ob);
     }
     if(esc.length >= mn){
       const pr = precosDaEtapa(et, esc);
@@ -1486,7 +1550,7 @@ function componentesDaPromo(){
       return;
     }
     const nome = esc.length === 1 ? esc[0].nome : 'Meio a Meio: ' + esc.map(o=>o.nome).join(' / ');
-    comps.push({nome, tamanho:et.tamanho + (pr.final===0 ? ' (grátis)' : ''), preco:pr.final});
+    comps.push({nome, tamanho:et.tamanho + (pr.final===0 ? ' (grátis)' : ''), preco:pr.final, obs:limpaObs(promoObs[k])});
   });
   return comps;
 }
@@ -1505,9 +1569,9 @@ function linhasDoPedido(){
   const linhas = [];
   carrinho.forEach(i=>{
     if(i.componentes){
-      i.componentes.forEach(c=>linhas.push({nome:c.nome, tamanho:c.tamanho + ' — ' + i.nome, qtd:i.qtd, precoUnit:c.preco, promo:true}));
+      i.componentes.forEach(c=>linhas.push({nome:c.nome, tamanho:comObs(c.tamanho + ' — ' + i.nome, c.obs), qtd:i.qtd, precoUnit:c.preco, promo:true}));
     } else {
-      linhas.push({nome:i.nome, tamanho:i.tamanho, qtd:i.qtd, precoUnit:i.precoUnit, promo:!!i.promo || /promo/i.test(i.tamanho||'')});
+      linhas.push({nome:i.nome, tamanho:i.tamanho, qtd:i.qtd, precoUnit:i.precoUnit, promo:!!i.promo || /promo/i.test(semObs(i.tamanho))});
     }
   });
   return linhas;
@@ -1912,6 +1976,7 @@ function abrirModalProduto(p){
   pixel('ViewContent', {content_name: p.nome, content_type: 'product', currency: 'BRL'});
   modalTamanhoSelecionado = p.tamanhos.length===1 ? p.tamanhos[0] : null;
   modalQtdAtual = 1;
+  const oo = document.getElementById('modalObs'); if(oo) oo.value = '';
   document.getElementById('modalProdutoNome').textContent = p.nome;
   const wrap = document.getElementById('modalTamanhos');
   wrap.innerHTML = '';
@@ -1969,14 +2034,19 @@ function alterarQtdModal(delta){
   document.getElementById('modalQtd').textContent = modalQtdAtual;
   atualizarModalProduto();
 }
+// Observacao por item: vai no fim do campo "tamanho" como " • Obs: texto" (mesmo formato do PDV; a cozinha, o caixa, o Painel e o PDV ja leem assim)
+function limpaObs(t){ return String(t||'').replace(/[•—]/g,'-').replace(/\s+/g,' ').trim().slice(0,120); }
+function comObs(tamanho, obs){ const o = limpaObs(obs); return o ? tamanho + ' • Obs: ' + o : tamanho; }
+function semObs(tamanho){ return String(tamanho||'').split(' • Obs: ')[0]; }
 function confirmarAddProduto(){
   if(!modalTamanhoSelecionado) return;
   const temBorda = modalBordaSelecionada && modalBordaSelecionada.preco > 0;
   const tamanhoTxt = temBorda
     ? `${modalTamanhoSelecionado.tamanho} • Borda: ${modalBordaSelecionada.nome}`
     : modalTamanhoSelecionado.tamanho;
+  const obsItem = (document.getElementById('modalObs')||{}).value;
   carrinho.push({
-    tipo:'simples', nome: modalProdutoAtual.nome, tamanho: tamanhoTxt,
+    tipo:'simples', nome: modalProdutoAtual.nome, tamanho: comObs(tamanhoTxt, obsItem),
     precoUnit: modalTamanhoSelecionado.preco + (modalBordaSelecionada ? modalBordaSelecionada.preco : 0), qtd: modalQtdAtual
   });
   pixel('AddToCart', {content_name: modalProdutoAtual.nome, content_type: 'product', value: (modalTamanhoSelecionado.preco + (modalBordaSelecionada ? modalBordaSelecionada.preco : 0)) * modalQtdAtual, currency: 'BRL'});
@@ -2030,6 +2100,7 @@ function abrirModalMeio(){
   funil('produto');   // meio a meio tambem conta como "viu produto" no funil (nao dispara evento no pixel)
   meioTamanhoSel = null; meioQtdAtual = 1; meioBordaSelecionada = BORDAS[0]; meioTipoAtual = 'salgada';
   document.getElementById('meioQtd').textContent = 1;
+  const om = document.getElementById('meioObs'); if(om) om.value = '';
   document.querySelectorAll('#meioTamanhos button').forEach(b=>b.classList.remove('selected'));
   document.querySelectorAll('#meioTipo button').forEach(b=>b.classList.toggle('selected', b.dataset.tipo==='salgada'));
   popularSelectsMeio();
@@ -2080,8 +2151,9 @@ function confirmarAddMeio(){
   const temBorda = meioBordaSelecionada && meioBordaSelecionada.preco > 0;
   const media = (p1+p2)/2 + (meioBordaSelecionada ? meioBordaSelecionada.preco : 0);
   const tamanhoTxt = temBorda ? `${meioTamanhoSel} • Borda: ${meioBordaSelecionada.nome}` : meioTamanhoSel;
+  const obsMeio = (document.getElementById('meioObs')||{}).value;
   carrinho.push({
-    tipo:'meio', nome:`Meio a Meio: ${s1.nome} / ${s2.nome}`, tamanho: tamanhoTxt,
+    tipo:'meio', nome:`Meio a Meio: ${s1.nome} / ${s2.nome}`, tamanho: comObs(tamanhoTxt, obsMeio),
     precoUnit: media, qtd: meioQtdAtual
   });
   pixel('AddToCart', {content_name: `Meio a Meio: ${s1.nome} / ${s2.nome}`, content_type: 'product', value: media * meioQtdAtual, currency: 'BRL'});
@@ -2149,7 +2221,7 @@ function renderCarrinho(){
     div.innerHTML = `
       <div class="ci-info">
         <h4>${nomeItemHtml(item.nome)}</h4>
-        ${item.componentes ? '<div class="ci-comp">' + item.componentes.map(c=>'• ' + c.nome + ' (' + c.tamanho + ')' + (c.preco===0 ? ' — grátis' : '')).join('<br>') + '</div>' : '<span>' + item.tamanho + '</span>'}
+        ${item.componentes ? '<div class="ci-comp">' + item.componentes.map(c=>'• ' + c.nome + ' (' + c.tamanho + ')' + (c.preco===0 ? ' — grátis' : '') + (c.obs ? ' <em>· obs: ' + String(c.obs).replace(/</g,'&lt;') + '</em>' : '')).join('<br>') + '</div>' : '<span>' + item.tamanho + '</span>'}
         <div class="ci-qtd">
           <button type="button" class="passo menos" aria-label="Diminuir">−</button>
           <span class="num">${item.qtd}</span>
@@ -2200,7 +2272,7 @@ function adicionarBordaSugerida(idx){
   const item = carrinho[idx];
   const b = bordaSugeridaPara(item);
   if(!item || !b) return;
-  item.tamanho = `${item.tamanho} • Borda: ${b.nome}`;
+  { const partes = String(item.tamanho).split(' • Obs: '); item.tamanho = partes[0] + ` • Borda: ${b.nome}` + (partes.length > 1 ? ' • Obs: ' + partes.slice(1).join(' • Obs: ') : ''); }
   item.precoUnit += b.preco;
   pixel('AddToCart', {content_name: `Borda ${b.nome}`, content_type: 'product', value: b.preco * item.qtd, currency: 'BRL'});
   atualizarBadgeCarrinho();
@@ -2421,6 +2493,7 @@ function preencherClienteBuscado(tel, dados){
   }catch(e){}
   cTel.value = tel;
   cNome.value = nomeLocal || dados.primeiro_nome || '';
+  try{ if(cNome.value){ nomeAutoTel = telParaSaldo(); nomeAutoValor = cNome.value; mostrarNomeConhecido(cNome.value); } }catch(e){}
   if(endLocal){ cEnd.value = endLocal; dica.classList.add('hidden'); }
   else if(dados.endereco_mascarado){
     // Outro aparelho: por segurança o banco não entrega os números. O campo fica
@@ -2494,6 +2567,7 @@ function irParaCheckout(){
     return;
   }
   carregarDadosCliente();
+  try{ reconhecerClientePeloTelefone(); }catch(e){}
   try{ padraoPixQR(); }catch(e){}
   const resumo = document.getElementById('resumoCheckout');
   resumo.innerHTML = carrinho.map(i=>`${i.qtd}x ${nomeItemHtml(i.nome)}${i.componentes ? '' : ' (' + i.tamanho + ')'} — ${fmtMoeda(i.precoUnit*i.qtd)}`).join('<br>');
