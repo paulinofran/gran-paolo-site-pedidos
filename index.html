@@ -522,7 +522,7 @@ body.com-barra #app{padding-bottom:150px;}
     </div>
 
     <div class="field hidden" id="nomeConhecidoBox" style="font-size:14px;">
-      Pedido em nome de <b id="nomeConhecidoTxt"></b> ✓ <a href="#" onclick="return trocarNomeCliente();" style="margin-left:6px;font-size:12.5px;">não sou eu</a>
+      Pedido em nome de <b id="nomeConhecidoTxt"></b> ✓ <a href="#" onclick="return trocarNomeCliente(true);" style="margin-left:6px;font-size:12.5px;">não sou eu</a>
     </div>
 
     <div class="field" id="campoNomeWrap">
@@ -1085,51 +1085,107 @@ function telParaSaldo(){
 }
 function agendarBuscaSaldo(){ clearTimeout(saldoTimer); saldoTimer = setTimeout(buscarSaldo, 600); setTimeout(reconhecerClientePeloTelefone, 650); }
 /* Cliente ja cadastrado: pelo telefone o site descobre o nome e nao pergunta de novo. Cliente novo preenche normalmente. */
-let nomeAutoTel = '', nomeAutoValor = '', nomeBuscaTel = '';
+let nomeAutoTel = '', nomeAutoValor = '', nomeRecusadoTel = '', nomeEditadoManual = false;
+let endAutoTel = '', endEditadoManual = false;
+const cacheCliente = {};      // telefone -> resposta do banco (buscar_cliente), pra nao consultar duas vezes
 function mostrarNomeConhecido(nome){
   document.getElementById('campoNome').value = nome;
   document.getElementById('nomeConhecidoTxt').textContent = nome;
   document.getElementById('campoNomeWrap').classList.add('hidden');
   document.getElementById('nomeConhecidoBox').classList.remove('hidden');
 }
-function trocarNomeCliente(){
+function trocarNomeCliente(porUsuario){
+  if(porUsuario === true){ nomeRecusadoTel = telParaSaldo(); limparEnderecoAuto(); }      // "não sou eu": nao reconhece de novo esse numero e tira o endereco do outro cadastro
   nomeAutoTel = ''; nomeAutoValor = '';
   document.getElementById('nomeConhecidoBox').classList.add('hidden');
   document.getElementById('campoNomeWrap').classList.remove('hidden');
   const c = document.getElementById('campoNome'); c.value = ''; c.focus();
   return false;
 }
+function lerLocalCliente(tel){
+  // Dados guardados NESTE aparelho (so valem se o telefone for o mesmo)
+  const r = {nome:'', endereco:'', bairro:''};
+  try{
+    if(normalizaTel(localStorage.getItem('gp_cliente_telefone')||'') === tel){
+      r.nome = (localStorage.getItem('gp_cliente_nome')||'').trim();
+      r.endereco = (localStorage.getItem('gp_cliente_endereco')||'').trim();
+      r.bairro = (localStorage.getItem('gp_cliente_bairro')||'').trim();
+    }
+  }catch(e){}
+  return r;
+}
+function separaEnderecoSalvo(full){
+  // O cadastro guarda "rua, numero - complemento". No checkout o complemento tem campo proprio.
+  const t = String(full||'').trim(), i = t.indexOf(' - ');
+  return i > 0 ? {base:t.slice(0,i).trim(), compl:t.slice(i+3).trim()} : {base:t, compl:''};
+}
+function limparEnderecoAuto(){
+  if(!endAutoTel || endEditadoManual) return;
+  endAutoTel = '';
+  try{
+    document.getElementById('campoEndereco').value = '';
+    const cc = document.getElementById('campoComplemento'); if(cc) cc.value = '';
+    if(typeof bairroDestravar === 'function') bairroDestravar();
+  }catch(e){}
+}
+async function preencherEnderecoSalvo(tel, full, bairroSalvo){
+  if(endEditadoManual || endAutoTel === tel) return;
+  if(modalidadeAtual !== 'Entrega') return;
+  if(!full || String(full).includes('___')) return;
+  const cEnd = document.getElementById('campoEndereco'), cCompl = document.getElementById('campoComplemento'), dica = document.getElementById('dicaEndereco');
+  if(!cEnd) return;
+  const p = separaEnderecoSalvo(full);
+  if(!p.base) return;
+  cEnd.value = p.base;
+  if(cCompl && p.compl) cCompl.value = p.compl;
+  if(dica) dica.classList.add('hidden');
+  endAutoTel = tel;
+  // o bairro e a taxa vem do endereco: tenta o bairro guardado; senao pergunta ao Google (sem o cliente digitar nada)
+  try{
+    const rua = gpSemAcento(p.base.split(',')[0].trim());
+    if(window.BAIRRO_GOOGLE && BAIRRO_GOOGLE.rua === rua && BAIRRO_GOOGLE.ix >= 0) return;
+    if(bairroSalvo && window.gpAplicarBairro){ gpAplicarBairro({bairro:bairroSalvo, rua:rua}); if(BAIRRO_GOOGLE.ix >= 0) return; }
+    if(window.gpResolverEndereco) await gpResolverEndereco(p.base);
+  }catch(e){}
+}
+function aplicarClienteReconhecido(tel, nome, endereco, bairro){
+  if(nome && nomeAutoTel !== tel && nomeRecusadoTel !== tel && !nomeEditadoManual){
+    nomeAutoTel = tel; nomeAutoValor = nome;
+    mostrarNomeConhecido(nome);
+  }
+  if(endereco && nomeRecusadoTel !== tel) preencherEnderecoSalvo(tel, endereco, bairro);
+}
+/* Cliente ja cadastrado: pelo telefone o site descobre nome e endereco e nao pergunta de novo. Cliente novo preenche normalmente. */
 async function reconhecerClientePeloTelefone(){
   const tel = telParaSaldo();
   const cNome = document.getElementById('campoNome');
   if(!cNome) return;
   if(tel.length < 10){
-    // telefone apagado/incompleto: volta a pedir o nome se ele tinha vindo do cadastro
+    // telefone apagado/incompleto: volta a pedir o nome (e limpa o endereco) se vieram do cadastro
     if(nomeAutoTel){ trocarNomeCliente(); cNome.blur(); }
+    limparEnderecoAuto();
     return;
   }
-  if(nomeAutoTel && nomeAutoTel !== tel){ trocarNomeCliente(); cNome.blur(); }   // trocou de numero
-  if(nomeAutoTel === tel) return;
-  let nome = '';
-  try{
-    if(normalizaTel(localStorage.getItem('gp_cliente_telefone')||'') === tel) nome = (localStorage.getItem('gp_cliente_nome')||'').trim();
-  }catch(e){}
-  const digitado = cNome.value.trim();
-  if(digitado && !nomeAutoTel && digitado !== nome && !clienteBuscadoTel) return;   // a pessoa digitou outro nome: nao mexe
-  if(!nome && nomeBuscaTel !== tel){
-    nomeBuscaTel = tel;
+  if(nomeAutoTel && nomeAutoTel !== tel){ trocarNomeCliente(); cNome.blur(); limparEnderecoAuto(); }   // trocou de numero
+  if(tel.length > 11) return;
+  if(nomeAutoTel === tel && endAutoTel === tel) return;
+  const loc = lerLocalCliente(tel);
+  aplicarClienteReconhecido(tel, loc.nome, loc.endereco, loc.bairro);        // rapido: dados deste aparelho
+  if(nomeAutoTel === tel && endAutoTel === tel) return;
+  if(!(tel in cacheCliente)){
+    cacheCliente[tel] = null;
     try{
       const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/buscar_cliente`, {
         method: "POST",
         headers: {"apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json"},
         body: JSON.stringify({p_loja: LOJA_ID, p_telefone: tel}),
       });
-      if(r.ok){ const j = await r.json(); if(j && j.primeiro_nome) nome = String(j.primeiro_nome).trim(); }
+      if(r.ok){ const j = await r.json(); if(j && typeof j === 'object') cacheCliente[tel] = j; }
     }catch(e){}
   }
-  if(!nome || telParaSaldo() !== tel) return;        // cliente novo (ou numero mudou durante a busca)
-  nomeAutoTel = tel; nomeAutoValor = nome;
-  mostrarNomeConhecido(nome);
+  const d = cacheCliente[tel];
+  if(!d || telParaSaldo() !== tel) return;           // cliente novo (ou numero mudou durante a busca)
+  aplicarClienteReconhecido(tel, loc.nome || String(d.primeiro_nome||'').trim(), loc.endereco || String(d.endereco||'').trim(), loc.bairro);
 }
 async function buscarSaldo(){
   const tel = telParaSaldo();
@@ -1772,6 +1828,8 @@ function init(){
   carregarPix();
   const campoTel = document.getElementById('campoTelefone');
   if(campoTel) campoTel.addEventListener('input', agendarBuscaSaldo);
+  if(campoTel){ ['change','blur','paste'].forEach(ev=>campoTel.addEventListener(ev, ()=>setTimeout(reconhecerClientePeloTelefone, ev==='paste'?150:0))); }
+  try{ document.getElementById('campoNome').addEventListener('input', ()=>{ nomeEditadoManual = true; }); document.getElementById('campoEndereco').addEventListener('input', ()=>{ endEditadoManual = true; }); }catch(e){}
   if(campoTel) campoTel.addEventListener('change', conferirCodigoDoTelefone);
 }
 function popularBordasMeio(){
@@ -2504,6 +2562,7 @@ function preencherClienteBuscado(tel, dados){
   }
   else { cEnd.value = ''; dica.classList.add('hidden'); }
   cEnd.oninput = ()=>{ if(cEnd.value.trim()) dica.classList.add('hidden'); };
+  try{ cacheCliente[tel] = dados; reconhecerClientePeloTelefone(); }catch(e){}
 }
 
 
@@ -2541,6 +2600,8 @@ function salvarDadosCliente(nome, endereco, telefone){
     localStorage.setItem('gp_cliente_nome', nome || '');
     if(!String(endereco||'').includes('___')) localStorage.setItem('gp_cliente_endereco', endereco || '');
     localStorage.setItem('gp_cliente_telefone', telefone || '');
+    const bg = window.BAIRRO_GOOGLE;
+    if(bg && bg.texto && bg.ix >= 0) localStorage.setItem('gp_cliente_bairro', bg.texto);
   }catch(e){ /* navegador pode bloquear — segue sem salvar */ }
 }
 function carregarDadosCliente(){
@@ -3202,7 +3263,7 @@ function gpAutocompleteEndereco(cfg){
     const rua = campo.value.split(',')[0].trim();
     if(gpSemAcento(rua) !== BAIRRO_GOOGLE.rua) bairroDestravar();     // mudou a rua depois de escolher: o bairro precisa ser definido de novo
   });
-  gpAutocompleteEndereco({input:campo, semNumero:'___', onEscolhido:function(a){
+  function aplicarBairro(a){
     try{
       const sel = document.getElementById('campoBairro'), dica = document.getElementById('dicaBairro'); if(!sel) return;
       const alvo = gpSemAcento(a.bairro || '');
@@ -3222,7 +3283,36 @@ function gpAutocompleteEndereco(cfg){
       }
       if(typeof atualizarTotalCheckout === 'function') atualizarTotalCheckout();
     }catch(e){}
-  }});
+  }
+  window.gpAplicarBairro = aplicarBairro;
+  gpAutocompleteEndereco({input:campo, semNumero:'___', onEscolhido:aplicarBairro});
+  // Endereco ja cadastrado: acha o bairro/taxa sozinho (o cliente nao precisa digitar de novo). So aceita se a rua bater.
+  window.gpResolverEndereco = async function(base){
+    try{
+      const ruaSalva = gpSemAcento(String(base||'').split(',')[0].trim());
+      if(!ruaSalva || !window.fetch) return false;
+      const HDR = {'Content-Type':'application/json','X-Goog-Api-Key':GMAPS_KEY};
+      const r = await fetch('https://places.googleapis.com/v1/places:autocomplete', {method:'POST', headers:HDR,
+        body: JSON.stringify({input:String(base), languageCode:'pt-BR', regionCode:'br', includedRegionCodes:['br'],
+          locationRestriction:{rectangle:{low:{latitude:-6.02,longitude:-35.33}, high:{latitude:-5.69,longitude:-35.10}}}})});
+      if(!r.ok) return false;
+      const j = await r.json();
+      const pred = (j.suggestions||[]).map(s=>s.placePrediction).filter(Boolean).find(p=>{
+        const m = gpSemAcento(((p.structuredFormat||{}).mainText||{}).text || (p.text||{}).text || '').split(',')[0].trim();
+        return m === ruaSalva;
+      });
+      if(!pred) return false;
+      const r2 = await fetch('https://places.googleapis.com/v1/places/' + encodeURIComponent(pred.placeId) + '?languageCode=pt-BR',
+        {headers:{'X-Goog-Api-Key':GMAPS_KEY, 'X-Goog-FieldMask':'addressComponents'}});
+      if(!r2.ok) return false;
+      const d = await r2.json();
+      const comp = t => { const c = (d.addressComponents||[]).find(x=>(x.types||[]).includes(t)); return c ? c.longText : ''; };
+      if(gpSemAcento(comp('route')) !== ruaSalva) return false;
+      if(gpSemAcento(campo.value.split(',')[0].trim()) !== ruaSalva) return false;     // o campo mudou enquanto buscava
+      aplicarBairro({bairro: comp('sublocality_level_1') || comp('sublocality') || comp('neighborhood'), rua: comp('route')});
+      return true;
+    }catch(e){ return false; }
+  };
 })();
 </script>
 </body>
