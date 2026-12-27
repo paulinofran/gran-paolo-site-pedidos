@@ -748,10 +748,114 @@ function editarPedido(p){
   m.appendChild(caixaTroco); m.appendChild(lbNota);
   
 
+  /* ---- promocoes e combos (mesmas regras do site e do PDV) ---- */
+  const PROMO_OPT = '__promo';
+  const arred2 = n => Math.round(n * 100) / 100;
+  const promosDisp = () => ((cardapioEdicao && cardapioEdicao.promocoes) || []).filter(pm => pm.disponivel && (!pm.canais || !pm.canais.length || pm.canais.indexOf(p.modalidade) >= 0) && (pm.etapas || []).length);
+  const bordasTodas = () => ((cardapioEdicao && cardapioEdicao.bordas) || []).map(b => ({nome: b.nome, preco: Number(b.preco)}));
+  const opcoesEtapa = et => {
+    if(et.tipo === 'borda') return bordasTodas().filter(b => (et.opcoes || []).indexOf(b.nome) >= 0).map(b => ({id: b.nome, nome: 'Borda ' + b.nome, preco: b.preco}));
+    const pz = pizzasCard();
+    const lista = et.qualquer_pizza ? pz : (et.opcoes || []).map(sl => pz.find(x => x.slug === sl)).filter(Boolean);
+    return lista.map(x => { const pr = precoPizza(x, et.tamanho); return pr === null ? null : {id: x.slug, nome: 'Pizza ' + x.nome, preco: pr}; }).filter(Boolean);
+  };
+  const precoEtapa = (et, esc) => { if(!esc.length) return {normal: 0, final: 0}; const n = esc.reduce((a, o) => a + o.preco, 0) / esc.length; return {normal: arred2(n), final: arred2(n * (100 - Number(et.desconto_pct || 0)) / 100)}; };
+  const promoAPartirDe = pm => { let t = 0; for(const et of pm.etapas){ const ops = opcoesEtapa(et); if(!ops.length) return null; t += precoEtapa(et, [ops.reduce((a, o) => o.preco < a.preco ? o : a, ops[0])]).final; } return arred2(t); };
+  const semAc = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const abrirPromoPainel = pm => {
+    const fundo2 = el('div', 'modal-fundo'); const m2 = el('div', 'modal-pag'); fundo2.appendChild(m2);
+    m2.style.maxHeight = '92vh'; m2.style.overflowY = 'auto';
+    const esc = pm.etapas.map(et => { const ops = opcoesEtapa(et); return (ops.length === 1 && Number(et.min) === 1 && Number(et.max) === 1) ? [ops[0]] : []; });
+    const filtros = [], obsEt = [], extraB = pm.etapas.map(() => null);
+    const bordasOp = bordasTodas(), temBordaEtapa = pm.etapas.some(et => et.tipo === 'borda');
+    let qtd = 1;
+    const completa = () => pm.etapas.every((et, k) => esc[k].length >= (Number(et.min) || 1));
+    const total = () => arred2(pm.etapas.reduce((a, et, k) => a + precoEtapa(et, esc[k]).final + (extraB[k] ? extraB[k].preco : 0), 0));
+    const btnCss = (sel) => 'padding:10px;border:2px solid ' + (sel ? '#02341b' : '#E5DCCD') + ';border-radius:12px;background:' + (sel ? '#DFF0E4' : '#fff') + ';font-size:15px;font-weight:700;cursor:pointer;color:#2A1D15;text-align:left;';
+    const desenhar2 = () => {
+      m2.textContent = '';
+      m2.appendChild(el('h3', '', '🔥 ' + pm.nome));
+      if(pm.descricao){ const d = el('p', '', pm.descricao); m2.appendChild(d); }
+      pm.etapas.forEach((et, k) => {
+        const ops = opcoesEtapa(et), mx = Number(et.max) || 1, mn = Number(et.min) || 1, fixa = ops.length === 1 && mn === 1 && mx === 1;
+        m2.appendChild(el('div', 'rotulo', (k + 1) + '. ' + et.titulo + (fixa ? '' : (mx > 1 ? '  (escolha ' + (mn === mx ? mx : 'até ' + mx) + ', meio a meio)' : '  (escolha 1)'))));
+        if(fixa){ m2.appendChild(el('div', '', ops[0].nome + ' · incluso')); }
+        else if(!ops.length){ m2.appendChild(el('div', '', 'Sem opções disponíveis no momento.')); }
+        else {
+          const lista2 = el('div', ''); lista2.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;';
+          const desenhaOps = () => {
+            lista2.textContent = ''; const q = semAc(filtros[k]).trim();
+            const vis = ops.filter(o => !q || esc[k].some(x => x.id === o.id) || semAc(o.nome).includes(q));
+            if(!vis.length) lista2.appendChild(el('div', '', 'Nenhum sabor encontrado.'));
+            vis.forEach(o => {
+              const sel = esc[k].some(x => x.id === o.id);
+              const b = el('button', '', o.nome.replace(/^Pizza /, '') + ' · ' + reais(o.preco)); b.style.cssText = btnCss(sel);
+              b.onclick = () => { const i = esc[k].findIndex(x => x.id === o.id); if(i >= 0) esc[k].splice(i, 1); else { esc[k].push(o); while(esc[k].length > mx) esc[k].shift(); } filtros[k] = ''; desenhar2(); };
+              lista2.appendChild(b);
+            });
+          };
+          if(ops.length > 6){
+            const bu = document.createElement('input'); bu.type = 'text'; bu.placeholder = '🔍 Digite para buscar o sabor...'; bu.autocomplete = 'off'; bu.value = filtros[k] || '';
+            bu.style.cssText = 'width:100%;padding:10px;border:1.5px solid #E5DCCD;border-radius:10px;font-size:16px;margin-bottom:8px;background:#fff;color:#2A1D15;';
+            bu.oninput = () => { filtros[k] = bu.value; desenhaOps(); }; m2.appendChild(bu);
+          }
+          desenhaOps(); m2.appendChild(lista2);
+        }
+        if(esc[k].length >= mn){ const pr = precoEtapa(et, esc[k]); m2.appendChild(el('div', '', pr.final < pr.normal ? 'De ' + reais(pr.normal) + ' por ' + reais(pr.final) + (pr.final === 0 ? ' (GRÁTIS)' : '') : reais(pr.final))); }
+        if(et.tipo !== 'borda' && esc[k].length >= mn){
+          const inO = document.createElement('input'); inO.type = 'text'; inO.maxLength = 120; inO.autocomplete = 'off'; inO.placeholder = 'Observação desta pizza (opcional)'; inO.value = obsEt[k] || '';
+          inO.style.cssText = 'width:100%;padding:10px;border:1.5px solid #E5DCCD;border-radius:10px;font-size:16px;margin:6px 0 8px;background:#fff;color:#2A1D15;';
+          inO.oninput = () => { obsEt[k] = inO.value; }; m2.appendChild(inO);
+        }
+        if(!temBordaEtapa && et.tipo !== 'borda' && bordasOp.length){
+          m2.appendChild(el('div', 'rotulo', 'Borda (opcional)' + (pm.etapas.length > 1 ? ' · ' + et.titulo : '')));
+          const ob2 = el('div', ''); ob2.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;';
+          const sb = el('button', '', 'Sem borda'); sb.style.cssText = btnCss(!extraB[k]); sb.onclick = () => { extraB[k] = null; desenhar2(); }; ob2.appendChild(sb);
+          bordasOp.filter(b => b.preco > 0).forEach(b => { const bt = el('button', '', b.nome + ' · +' + reais(b.preco)); bt.style.cssText = btnCss(extraB[k] && extraB[k].nome === b.nome); bt.onclick = () => { extraB[k] = b; desenhar2(); }; ob2.appendChild(bt); });
+          m2.appendChild(ob2);
+        }
+      });
+      const lq = el('div', ''); lq.style.cssText = 'display:flex;gap:10px;align-items:center;margin:10px 0;font-size:18px;font-weight:800;';
+      const menos = el('button', 'opcao', '−'), mais = el('button', 'opcao', '+'); menos.style.cssText = mais.style.cssText = 'width:48px;padding:6px;font-size:22px;';
+      menos.onclick = () => { if(qtd > 1){ qtd--; desenhar2(); } }; mais.onclick = () => { if(qtd < 20){ qtd++; desenhar2(); } };
+      lq.appendChild(menos); lq.appendChild(el('span', '', String(qtd))); lq.appendChild(mais);
+      const tt = el('span', '', 'Total ' + (completa() ? reais(total() * qtd) : '—')); tt.style.marginLeft = 'auto'; lq.appendChild(tt); m2.appendChild(lq);
+      const rod2 = el('div', 'rodape'); const cancela = el('button', 'cancelar', 'Cancelar'); cancela.onclick = () => fundo2.remove();
+      const ok = el('button', 'confirmar', 'Adicionar ao pedido'); ok.disabled = !completa();
+      ok.onclick = () => {
+        if(!completa()) return;
+        let ultimo = null;
+        pm.etapas.forEach((et, k) => {
+          const e = esc[k]; if(!e.length) return; const pr = precoEtapa(et, e);
+          if(et.tipo === 'borda'){ if(ultimo){ ultimo.tamanho += ' • Borda: ' + e[0].nome.replace(/^Borda /, '') + (pr.final === 0 ? ' (grátis)' : ''); ultimo.precoUnit = arred2(ultimo.precoUnit + pr.final); } return; }
+          const nome = e.length === 1 ? e[0].nome : 'Meio a Meio: ' + e.map(o => o.nome).join(' / ');
+          ultimo = {qtd: qtd, nome: nome, tamanho: et.tamanho + (pr.final === 0 ? ' (grátis)' : ''), precoUnit: pr.final, promo: true, _k: k};
+          if(extraB[k]){ ultimo.tamanho += ' • Borda: ' + extraB[k].nome; ultimo.precoUnit = arred2(ultimo.precoUnit + extraB[k].preco); }
+          novos.push(ultimo);
+        });
+        // fecha o texto de cada pizza no formato do site: "Grande • Borda: X — Nome da promocao • Obs: ..."
+        novos.filter(i => i._k !== undefined).forEach(i => {
+          const ob = String(obsEt[i._k] || '').replace(/[•\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+          i.tamanho += ' — ' + pm.nome + (ob ? ' • Obs: ' + ob : '');
+          delete i._k;
+        });
+        fundo2.remove(); atualizar();
+      };
+      rod2.appendChild(cancela); rod2.appendChild(ok); m2.appendChild(rod2);
+    };
+    desenhar2(); document.body.appendChild(fundo2);
+  };
+
   /* menu */
   const povoar = (sel, itens, rot) => { sel.textContent = ''; itens.forEach((t, k) => { const o = document.createElement('option'); o.value = k; o.textContent = rot(t); sel.appendChild(o); }); };
-  const trocouCat = () => { const c = cats[selCat.value]; povoar(selProd, c ? c.produtos : [], x => x.nome); trocouProd(); };
-  const trocouProd = () => { const c = cats[selCat.value], x = c && c.produtos[selProd.value]; povoar(selTam, x ? x.tamanhos : [], t => t.nome + ' · ' + reais(t.preco)); };
+  const trocouCat = () => {
+    const ehPromo = selCat.value === PROMO_OPT;
+    selTam.style.display = inQtd.style.display = ehPromo ? 'none' : '';
+    btnAdd.textContent = ehPromo ? 'Montar promoção' : 'Adicionar';
+    if(ehPromo){ povoar(selProd, promosDisp(), pm => pm.nome + (promoAPartirDe(pm) !== null ? ' · a partir de ' + reais(promoAPartirDe(pm)) : ' · indisponível')); return; }
+    const c = cats[selCat.value]; povoar(selProd, c ? c.produtos : [], x => x.nome); trocouProd();
+  };
+  const trocouProd = () => { if(selCat.value === PROMO_OPT) return; const c = cats[selCat.value], x = c && c.produtos[selProd.value]; povoar(selTam, x ? x.tamanhos : [], t => t.nome + ' · ' + reais(t.preco)); };
   selCat.onchange = trocouCat; selProd.onchange = trocouProd;
   categoriasDoCardapio().then(() => {
     if(!ehEntrega) return;
@@ -761,9 +865,10 @@ function editarPedido(p){
     lista.forEach(b => { const o = document.createElement('option'); o.value = b.nome; o.textContent = b.nome + ' · ' + reais(b.taxa); selBairro.appendChild(o); });
     selBairro.value = p.bairro || ''; bairroNovo = selBairro.value; atualizar();
   }).catch(() => {});
-  categoriasDoCardapio().then(c => { cats = c; povoar(selCat, cats, x => x.nome); trocouCat(); desenharBordas(); atualizar(); })
+  categoriasDoCardapio().then(c => { cats = c; povoar(selCat, cats, x => x.nome); if(promosDisp().length){ const o = document.createElement('option'); o.value = PROMO_OPT; o.textContent = '🔥 Promoções e combos'; selCat.appendChild(o); } trocouCat(); desenharBordas(); atualizar(); })
     .catch(() => { caixaItem.textContent = 'Não consegui carregar o cardápio. Feche e tente de novo.'; });
   btnAdd.onclick = () => {
+    if(selCat.value === PROMO_OPT){ const pm = promosDisp()[selProd.value]; if(pm && promoAPartirDe(pm) !== null) abrirPromoPainel(pm); return; }
     const c = cats[selCat.value], x = c && c.produtos[selProd.value], t = x && x.tamanhos[selTam.value];
     const q = Math.max(1, Math.min(20, parseInt(inQtd.value, 10) || 1));
     if(!x || !t) return;
